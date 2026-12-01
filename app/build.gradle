@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'ua.kherson.weather'
+ compileSdk 35
+ defaultConfig {
+  applicationId 'ua.kherson.weather'
+  minSdk 26
+  targetSdk 34
+  versionCode 1
+  versionName '1.0'
+ }
+}
