@@ -25,7 +25,8 @@ jobs:
           gradle-version: '8.9'
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build APK
         run: gradle assembleDebug --stacktrace
@@ -35,3 +36,4 @@ jobs:
         with:
           name: KhersonWeather-APK
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
