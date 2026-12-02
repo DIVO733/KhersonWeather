@@ -13,6 +13,12 @@ public class WeatherWorker extends Worker {
     private static final String MANUAL =
         "weather_manual_v2";
 
+    private static final long INTERVAL =
+        3L * 60L * 60L * 1000L;
+
+    private static final Object LOCK =
+        new Object();
+
     public WeatherWorker(
         Context context,
         WorkerParameters params) {
@@ -23,26 +29,70 @@ public class WeatherWorker extends Worker {
     @Override
     public Result doWork() {
 
-        try {
-            Context context = getApplicationContext();
+        Context context = getApplicationContext();
 
-            JSONObject data = MainActivity.fetch();
+        synchronized (LOCK) {
 
-            MainActivity.save(context, data);
+            try {
 
-            return Result.success();
+                if (isStopped())
+                    return Result.retry();
 
-        } catch (Exception e) {
+                boolean manual = getInputData()
+                    .getBoolean("manual", false);
 
-            return Result.retry();
+                long updated = MainActivity
+                    .cache(context)
+                    .getLong("updated", 0);
+
+                long now = System.currentTimeMillis();
+
+                if (manual || now - updated >= INTERVAL) {
+
+                    JSONObject data =
+                        MainActivity.fetch();
+
+                    MainActivity.save(context, data);
+                }
+
+                long modelsUpdated = MainActivity
+                    .cache(context)
+                    .getLong("models_updated", 0);
+
+                if (manual ||
+                    now - modelsUpdated >= INTERVAL) {
+
+                    if (!isStopped()) {
+
+                        MainActivity.fetchModels(context);
+                    }
+                }
+
+                WeatherWidget.updateAll(context);
+
+                return Result.success();
+
+            } catch (Exception e) {
+
+                WeatherWidget.updateAll(context);
+
+                if (getRunAttemptCount() >= 5) {
+
+                    return Result.failure();
+                }
+
+                return Result.retry();
+            }
         }
     }
 
     private static Constraints constraints() {
 
         return new Constraints.Builder()
+
             .setRequiredNetworkType(
                 NetworkType.CONNECTED)
+
             .build();
     }
 
@@ -50,8 +100,11 @@ public class WeatherWorker extends Worker {
 
         PeriodicWorkRequest request =
             new PeriodicWorkRequest.Builder(
+
                 WeatherWorker.class,
+
                 3, TimeUnit.HOURS,
+
                 15, TimeUnit.MINUTES)
 
             .setConstraints(constraints())
@@ -60,37 +113,54 @@ public class WeatherWorker extends Worker {
                 BackoffPolicy.EXPONENTIAL,
                 30, TimeUnit.SECONDS)
 
+            .addTag("weather_auto")
+
             .build();
 
         WorkManager.getInstance(context)
+
             .enqueueUniquePeriodicWork(
+
                 PERIODIC,
+
                 ExistingPeriodicWorkPolicy.KEEP,
+
                 request);
     }
 
     public static void refreshNow(Context context) {
 
+        Data input = new Data.Builder()
+
+            .putBoolean("manual", true)
+
+            .build();
+
         OneTimeWorkRequest request =
             new OneTimeWorkRequest.Builder(
+
                 WeatherWorker.class)
 
-            .setConstraints(constraints())
+            .setInputData(input)
 
-            .setExpedited(
-                OutOfQuotaPolicy
-                    .RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setConstraints(constraints())
 
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
                 30, TimeUnit.SECONDS)
 
+            .addTag("weather_manual")
+
             .build();
 
         WorkManager.getInstance(context)
+
             .enqueueUniqueWork(
+
                 MANUAL,
+
                 ExistingWorkPolicy.KEEP,
+
                 request);
     }
 }
