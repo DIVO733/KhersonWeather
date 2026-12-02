@@ -222,7 +222,11 @@ public final class OpenWeather {
         if (Double.isNaN(value) || Double.isInfinite(value)) {
             array.put(JSONObject.NULL);
         } else {
-            array.put(value);
+            try {
+    array.put(value);
+} catch (org.json.JSONException e) {
+    array.put(org.json.JSONObject.NULL);
+}
         }
     }
 
