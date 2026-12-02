@@ -1,87 +1,141 @@
+
 package ua.kherson.weather;
 
 import android.content.Context;
-import android.graphics.*;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.view.View;
-import android.widget.*;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
-import org.json.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-import java.util.*;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
 
 public class WeatherCharts extends View {
 
-    static final String[] KEYS = {
-        "actual",
-        "ECMWF",
-        "ICON",
-        "GFS",
-        "GEM",
-        "UKMO"
+    private static final String[] KEYS = {
+            "actual",
+            "ECMWF",
+            "ICON",
+            "GFS",
+            "GEM",
+            "UKMO",
+            "OpenWeather"
     };
 
-    static final String[] LABELS = {
-        "Фактическая",
-        "ECMWF",
-        "ICON",
-        "GFS",
-        "GEM",
-        "UKMO"
+    private static final String[] LABELS = {
+            "Факт",
+            "ECMWF",
+            "ICON",
+            "GFS",
+            "GEM",
+            "UKMO",
+            "OpenWeather"
     };
 
-    static final int[] COLORS = {
-        0xffffffff,
-        0xff75e0a5,
-        0xff82caff,
-        0xffff7777,
-        0xffffb454,
-        0xffc59aff
+    private static final int[] COLORS = {
+            Color.WHITE,
+            0xFF75E0A5,
+            0xFF82CAFF,
+            0xFFFF7777,
+            0xFFFFB65C,
+            0xFFBA9CFF,
+            0xFFFFE066
     };
 
     private final Paint paint =
-        new Paint(Paint.ANTI_ALIAS_FLAG);
-
-    private JSONArray data;
+            new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final boolean[] visible = {
-        true, true, true,
-        true, true, true
+            true, true, true, true,
+            true, true, true
     };
 
+    private JSONArray data = new JSONArray();
+
     public WeatherCharts(Context context) {
-
         super(context);
-
-        data = WeatherAccuracy.chartData(context);
-
-        setBackgroundColor(0xff1c2b3a);
+        reload();
     }
 
     public void reload() {
-
-        data = WeatherAccuracy.chartData(
-            getContext());
-
+        data = WeatherAccuracy.chartData(getContext());
         invalidate();
     }
 
-    public void setSeriesVisible(
-        int index, boolean value) {
+    public void setSeriesVisible(int index, boolean enabled) {
 
-        if (index >= 0
-            && index < visible.length) {
-
-            visible[index] = value;
-
+        if (index >= 0 && index < visible.length) {
+            visible[index] = enabled;
             invalidate();
         }
     }
 
-    int dp(float value) {
+    private float dp(float value) {
+        return value * getResources()
+                .getDisplayMetrics().density;
+    }
 
-        return Math.round(value *
-            getResources()
+    private static int dp(Context context, float value) {
+        return Math.round(value * context.getResources()
                 .getDisplayMetrics().density);
+    }
+
+    private static boolean valid(double value) {
+        return !Double.isNaN(value)
+                && !Double.isInfinite(value);
+    }
+
+    private static String number(double value) {
+
+        if (!valid(value)) {
+            return "—";
+        }
+
+        return String.format(Locale.US, "%.1f", value);
+    }
+
+    private static String signed(double value) {
+
+        if (!valid(value)) {
+            return "—";
+        }
+
+        return String.format(Locale.US, "%+.1f", value);
+    }
+
+    private String date(long time) {
+
+        SimpleDateFormat format =
+                new SimpleDateFormat("dd.MM HH:mm", Locale.US);
+
+        format.setTimeZone(
+                TimeZone.getTimeZone("Europe/Kyiv"));
+
+        return format.format(new Date(time));
+    }
+
+    private void empty(Canvas canvas, String message) {
+
+        paint.setColor(0xFFAABED0);
+        paint.setTextSize(dp(13));
+        paint.setTextAlign(Paint.Align.CENTER);
+
+        canvas.drawText(
+                message,
+                getWidth() / 2f,
+                getHeight() / 2f,
+                paint);
+
+        paint.setTextAlign(Paint.Align.LEFT);
     }
 
     @Override
@@ -89,499 +143,555 @@ public class WeatherCharts extends View {
 
         super.onDraw(canvas);
 
-        if (data == null || data.length() < 2) {
+        if (data.length() == 0) {
+            empty(canvas, "Пока нет измерений");
+            return;
+        }
 
-            paint.setColor(0xffaabed0);
-            paint.setTextSize(dp(14));
-            paint.setTextAlign(Paint.Align.CENTER);
+        float left = dp(43);
+        float right = getWidth() - dp(14);
+        float top = dp(18);
+        float bottom = getHeight() - dp(42);
 
-            canvas.drawText(
-                "Недостаточно измерений",
-                getWidth() / 2f,
-                getHeight() / 2f,
-                paint);
-
-            paint.setTextAlign(Paint.Align.LEFT);
-
+        if (right <= left || bottom <= top) {
             return;
         }
 
         double min = Double.POSITIVE_INFINITY;
-
         double max = Double.NEGATIVE_INFINITY;
 
         long first = Long.MAX_VALUE;
-
         long last = Long.MIN_VALUE;
 
         for (int i = 0; i < data.length(); i++) {
 
             JSONObject row = data.optJSONObject(i);
 
-            if (row == null) continue;
+            if (row == null) {
+                continue;
+            }
 
-            long time = row.optLong("time");
+            long time = row.optLong("time", 0);
+
+            if (time <= 0) {
+                continue;
+            }
 
             first = Math.min(first, time);
             last = Math.max(last, time);
 
-            for (int j = 0; j < KEYS.length; j++) {
+            for (int s = 0; s < KEYS.length; s++) {
 
-                if (!visible[j]) continue;
-
-                double value =
-                    row.optDouble(KEYS[j]);
-
-                if (!Double.isFinite(value))
+                if (!visible[s]) {
                     continue;
+                }
+
+                double value = row.optDouble(
+                        KEYS[s], Double.NaN);
+
+                if (!valid(value)) {
+                    continue;
+                }
 
                 min = Math.min(min, value);
                 max = Math.max(max, value);
             }
         }
 
-        if (!Double.isFinite(min)
-            || !Double.isFinite(max)
-            || last <= first)
+        if (!valid(min) || !valid(max)
+                || first == Long.MAX_VALUE) {
+
+            empty(canvas, "Нет данных выбранных источников");
             return;
-
-        min = Math.floor(min - 1);
-        max = Math.ceil(max + 1);
-
-        if (max - min < 4) {
-
-            double middle = (min + max) / 2;
-
-            min = middle - 2;
-            max = middle + 2;
         }
 
-        float left = dp(44);
+        if (max - min < 2.0) {
+            min -= 1.0;
+            max += 1.0;
+        }
 
-        float right = getWidth() - dp(14);
+        min = Math.floor(min - 0.5);
+        max = Math.ceil(max + 0.5);
 
-        float top = dp(20);
+        long start = first;
+        long end = last;
 
-        float bottom = getHeight() - dp(34);
+        if (end <= start) {
+            start -= 1800000L;
+            end += 1800000L;
+        }
 
-        if (right <= left || bottom <= top)
-            return;
-
-        paint.setTextSize(dp(11));
+        float width = right - left;
+        float height = bottom - top;
 
         paint.setStrokeWidth(dp(1));
-
-        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTextSize(dp(10));
 
         for (int i = 0; i <= 5; i++) {
 
-            float y = top
-                + (bottom - top) * i / 5f;
+            float y = top + height * i / 5f;
 
             double value =
-                max - (max - min) * i / 5.0;
+                    max - (max - min) * i / 5.0;
 
-            paint.setColor(0xff344658);
+            paint.setColor(0xFF344656);
 
-            canvas.drawLine(
-                left, y, right, y, paint);
+            canvas.drawLine(left, y, right, y, paint);
 
-            paint.setColor(0xffaabed0);
+            paint.setColor(0xFFAABED0);
+            paint.setTextAlign(Paint.Align.RIGHT);
 
             canvas.drawText(
-                String.format(
-                    Locale.ROOT,
-                    "%.1f°", value),
-                dp(2),
-                y + dp(4),
-                paint);
+                    number(value) + "°",
+                    left - dp(5),
+                    y + dp(4),
+                    paint);
         }
+
+        paint.setTextAlign(Paint.Align.LEFT);
 
         if (min < 0 && max > 0) {
 
             float zero = bottom -
-                (float)((0 - min) / (max - min))
-                * (bottom - top);
+                    (float) ((0 - min) / (max - min)) * height;
 
-            paint.setColor(0xff708090);
-
-            paint.setStrokeWidth(dp(1));
+            paint.setColor(0xFF61788B);
+            paint.setStrokeWidth(dp(1.5f));
 
             canvas.drawLine(
-                left, zero, right, zero, paint);
+                    left, zero, right, zero, paint);
         }
 
-        for (int i = 0; i <= 4; i++) {
+        for (int i = 0; i <= 2; i++) {
 
-            float x = left
-                + (right - left) * i / 4f;
+            long time = start +
+                    (end - start) * i / 2;
 
-            long time = first
-                + (last - first) * i / 4;
+            float x = left + width * i / 2f;
 
-            paint.setColor(0xff344658);
+            paint.setColor(0xFFAABED0);
+            paint.setTextSize(dp(9));
 
-            canvas.drawLine(
-                x, top, x, bottom, paint);
-
-            paint.setColor(0xffaabed0);
-
-            String label =
-                MainActivity.date(time, "dd.MM");
-
-            float width =
-                paint.measureText(label);
+            if (i == 0) {
+                paint.setTextAlign(Paint.Align.LEFT);
+            } else if (i == 2) {
+                paint.setTextAlign(Paint.Align.RIGHT);
+            } else {
+                paint.setTextAlign(Paint.Align.CENTER);
+            }
 
             canvas.drawText(
-                label,
-                Math.max(0,
-                    Math.min(x - width / 2,
-                        getWidth() - width)),
-                bottom + dp(20),
-                paint);
+                    date(time),
+                    x,
+                    bottom + dp(18),
+                    paint);
         }
 
-        canvas.save();
+        paint.setTextAlign(Paint.Align.LEFT);
 
-        canvas.clipRect(
-            left - dp(4),
-            top - dp(4),
-            right + dp(4),
-            bottom + dp(4));
+        // Прогнозы рисуются первыми.
+        for (int s = 1; s < KEYS.length; s++) {
 
-        // Фактическая температура
-        // рисуется последней, поверх прогнозов.
+            if (visible[s]) {
 
-        for (int s = KEYS.length - 1;
-            s >= 0; s--) {
-
-            if (!visible[s]) continue;
-
-            paint.setColor(COLORS[s]);
-
-            paint.setStrokeWidth(
-                s == 0 ? dp(3) : dp(2));
-
-            paint.setStrokeCap(Paint.Cap.ROUND);
-
-            boolean hasPrevious = false;
-
-            float previousX = 0;
-
-            float previousY = 0;
-
-            long previousTime = 0;
-
-            for (int i = 0;
-                i < data.length(); i++) {
-
-                JSONObject row =
-                    data.optJSONObject(i);
-
-                if (row == null) {
-
-                    hasPrevious = false;
-
-                    continue;
-                }
-
-                double value =
-                    row.optDouble(KEYS[s]);
-
-                if (!Double.isFinite(value)) {
-
-                    hasPrevious = false;
-
-                    continue;
-                }
-
-                long time =
-                    row.optLong("time");
-
-                float x = left +
-                    (float)((double)(time - first)
-                    / (last - first))
-                    * (right - left);
-
-                float y = bottom -
-                    (float)((value - min)
-                    / (max - min))
-                    * (bottom - top);
-
-                if (hasPrevious
-                    && time - previousTime
-                        <= 6L * 3600000L) {
-
-                    canvas.drawLine(
-                        previousX,
-                        previousY,
-                        x, y, paint);
-                }
-
-                canvas.drawCircle(
-                    x, y,
-                    s == 0 ? dp(3) : dp(2),
-                    paint);
-
-                previousX = x;
-
-                previousY = y;
-
-                previousTime = time;
-
-                hasPrevious = true;
+                drawSeries(
+                        canvas, s,
+                        left, bottom, width, height,
+                        start, end, min, max);
             }
         }
 
-        canvas.restore();
+        // Фактические измерения поверх прогнозов.
+        if (visible[0]) {
+
+            drawSeries(
+                    canvas, 0,
+                    left, bottom, width, height,
+                    start, end, min, max);
+        }
+    }
+
+    private void drawSeries(
+            Canvas canvas,
+            int series,
+            float left,
+            float bottom,
+            float width,
+            float height,
+            long first,
+            long last,
+            double min,
+            double max) {
+
+        paint.setColor(COLORS[series]);
+
+        paint.setStrokeWidth(
+                dp(series == 0 ? 2.8f : 1.8f));
+
+        paint.setStrokeCap(Paint.Cap.ROUND);
+
+        boolean previous = false;
+
+        float previousX = 0;
+        float previousY = 0;
+
+        long previousTime = 0;
+
+        for (int i = 0; i < data.length(); i++) {
+
+            JSONObject row = data.optJSONObject(i);
+
+            if (row == null) {
+                continue;
+            }
+
+            double value = row.optDouble(
+                    KEYS[series], Double.NaN);
+
+            long time = row.optLong("time", 0);
+
+            if (!valid(value) || time <= 0) {
+                continue;
+            }
+
+            float x = left +
+                    (float) ((double) (time - first)
+                            / (last - first)) * width;
+
+            float y = bottom -
+                    (float) ((value - min)
+                            / (max - min)) * height;
+
+            if (previous
+                    && time - previousTime
+                    <= 6 * WeatherAccuracy.HOUR) {
+
+                canvas.drawLine(
+                        previousX, previousY,
+                        x, y, paint);
+            }
+
+            canvas.drawCircle(
+                    x, y,
+                    dp(series == 0 ? 3.0f : 2.2f),
+                    paint);
+
+            previousX = x;
+            previousY = y;
+            previousTime = time;
+
+            previous = true;
+        }
+    }
+
+    private static TextView text(
+            Context context,
+            LinearLayout parent,
+            String value,
+            int size,
+            int color,
+            boolean bold) {
+
+        TextView view = new TextView(context);
+
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+
+        if (bold) {
+            view.setTypeface(
+                    null,
+                    android.graphics.Typeface.BOLD);
+        }
+
+        view.setPadding(
+                0, dp(context, 4),
+                0, dp(context, 4));
+
+        parent.addView(view);
+
+        return view;
     }
 
     public static void addTo(
-        Context context,
-        LinearLayout parent) {
+            Context context, LinearLayout parent) {
 
-        TextView title = new TextView(context);
+        text(
+                context, parent,
+                "Прогноз и фактическая температура",
+                16, Color.WHITE, true);
 
-        title.setText(
-            "Сравнение температуры за 10 суток");
+        text(
+                context, parent,
+                "Последние 10 суток · прогноз за 24–27 часов",
+                12, 0xFFAABED0, false);
 
-        title.setTextColor(0xff82caff);
+        WeatherCharts chart = new WeatherCharts(context);
 
-        title.setTextSize(17);
+        parent.addView(
+                chart,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(context, 270)));
 
-        title.setTypeface(null, Typeface.BOLD);
+        LinearLayout row = null;
 
-        parent.addView(title);
+        for (int i = 0; i < LABELS.length; i++) {
 
-        TextView subtitle =
-            new TextView(context);
+            if (i % 2 == 0) {
 
-        subtitle.setText(
-            "Фактические измерения и прогнозы "
-            + "на 24–27 часов вперёд");
+                row = new LinearLayout(context);
+                row.setOrientation(LinearLayout.HORIZONTAL);
 
-        subtitle.setTextColor(0xffaabed0);
-
-        subtitle.setTextSize(12);
-
-        parent.addView(subtitle);
-
-        WeatherCharts chart =
-            new WeatherCharts(context);
-
-        int height = Math.round(260 *
-            context.getResources()
-                .getDisplayMetrics().density);
-
-        parent.addView(chart,
-            new LinearLayout.LayoutParams(
-                -1, height));
-
-        TextView hint = new TextView(context);
-
-        hint.setText(
-            "Нажми на название модели, "
-            + "чтобы скрыть или показать её линию.");
-
-        hint.setTextColor(0xffaabed0);
-
-        hint.setTextSize(12);
-
-        parent.addView(hint);
-
-        for (int row = 0; row < 3; row++) {
-
-            LinearLayout line =
-                new LinearLayout(context);
-
-            line.setOrientation(
-                LinearLayout.HORIZONTAL);
-
-            for (int col = 0; col < 2; col++) {
-
-                final int index = row * 2 + col;
-
-                CheckBox check =
-                    new CheckBox(context);
-
-                check.setText(LABELS[index]);
-
-                check.setTextSize(13);
-
-                check.setTextColor(COLORS[index]);
-
-                check.setChecked(true);
-
-                check.setButtonTintList(
-                    android.content.res.ColorStateList
-                        .valueOf(COLORS[index]));
-
-                check.setOnCheckedChangeListener(
-                    (button, checked) -> {
-
-                        chart.setSeriesVisible(
-                            index, checked);
-                    });
-
-                line.addView(check,
-                    new LinearLayout.LayoutParams(
-                        0, -2, 1f));
+                parent.addView(row);
             }
 
-            parent.addView(line);
+            final int index = i;
+
+            CheckBox check = new CheckBox(context);
+
+            check.setText(LABELS[i]);
+            check.setTextSize(12);
+            check.setTextColor(COLORS[i]);
+
+            check.setButtonTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            COLORS[i]));
+
+            boolean available =
+                    i != 6 || OpenWeather.isEnabled(context);
+
+            check.setChecked(available);
+            check.setEnabled(available);
+
+            chart.setSeriesVisible(i, available);
+
+            check.setOnCheckedChangeListener(
+                    (button, checked) ->
+                            chart.setSeriesVisible(index, checked));
+
+            row.addView(
+                    check,
+                    new LinearLayout.LayoutParams(
+                            0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1));
         }
+
+        text(
+                context, parent,
+                "Белая линия — измеренная температура. "
+                        + "Цветные линии — сохранённые прогнозы.",
+                12, 0xFFAABED0, false);
+    }
+
+    private static int modelColor(String name) {
+
+        for (int i = 0; i < KEYS.length; i++) {
+
+            if (KEYS[i].equals(name)) {
+                return COLORS[i];
+            }
+        }
+
+        return Color.WHITE;
     }
 
     public static void addRanking(
-        Context context,
-        LinearLayout parent) {
+            Context context, LinearLayout parent) {
 
         ArrayList<WeatherAccuracy.Score> scores =
-            WeatherAccuracy.ranking(context);
+                WeatherAccuracy.ranking(context);
 
-        TextView title = new TextView(context);
+        String best = WeatherAccuracy.bestModel(context);
 
-        title.setText("Рейтинг точности");
+        text(
+                context, parent,
+                "Рейтинг точности за 10 суток",
+                17, Color.WHITE, true);
 
-        title.setTextSize(19);
+        if ("auto".equals(best)) {
 
-        title.setTextColor(0xff82caff);
+            text(
+                    context, parent,
+                    "Накапливаем статистику",
+                    14, 0xFFFFB65C, true);
 
-        title.setTypeface(null, Typeface.BOLD);
+        } else {
 
-        parent.addView(title);
+            text(
+                    context, parent,
+                    "Лучшая модель: " + best,
+                    15, 0xFF75E0A5, true);
+        }
 
-        double maxError = 0;
+        text(
+                context, parent,
+                "Чем меньше средняя ошибка, тем точнее прогноз.",
+                12, 0xFFAABED0, false);
 
-        for (WeatherAccuracy.Score s : scores) {
+        double maxError = 1.0;
 
-            if (Double.isFinite(s.mae)) {
+        for (WeatherAccuracy.Score score : scores) {
 
-                maxError = Math.max(
-                    maxError, s.mae);
+            if (valid(score.mae)) {
+                maxError = Math.max(maxError, score.mae);
             }
         }
 
-        int place = 0;
+        int position = 0;
 
-        for (WeatherAccuracy.Score s : scores) {
+        for (WeatherAccuracy.Score score : scores) {
 
-            TextView name =
-                new TextView(context);
+            LinearLayout item = new LinearLayout(context);
 
-            name.setTextSize(16);
+            item.setOrientation(LinearLayout.VERTICAL);
 
-            name.setTextColor(Color.WHITE);
+            item.setPadding(
+                    dp(context, 12),
+                    dp(context, 9),
+                    dp(context, 12),
+                    dp(context, 9));
 
-            name.setTypeface(null, Typeface.BOLD);
+            android.graphics.drawable.GradientDrawable background =
+                    new android.graphics.drawable.GradientDrawable();
 
-            if (s.count == 0) {
+            background.setColor(0xFF1C2B3A);
+            background.setCornerRadius(dp(context, 12));
 
-                name.setText(
-                    s.name + " — нет данных");
+            item.setBackground(background);
 
-                parent.addView(name);
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+
+            params.bottomMargin = dp(context, 8);
+
+            parent.addView(item, params);
+
+            String prefix = "";
+
+            if (score.reliable) {
+
+                position++;
+
+                if (position == 1) {
+                    prefix = "🥇 ";
+                } else if (position == 2) {
+                    prefix = "🥈 ";
+                } else if (position == 3) {
+                    prefix = "🥉 ";
+                } else {
+                    prefix = position + ". ";
+                }
+            }
+
+            text(
+                    context, item,
+                    prefix + score.name,
+                    16, modelColor(score.name), true);
+
+            if (score.count == 0) {
+
+                text(
+                        context, item,
+                        "Ожидаем сопоставимые измерения",
+                        12, 0xFFAABED0, false);
 
                 continue;
             }
 
-            place++;
+            text(
+                    context, item,
+                    "Средняя ошибка: "
+                            + number(score.mae) + "°C",
+                    15, Color.WHITE, true);
 
-            String medal =
-                place == 1 ? "🥇 " :
-                place == 2 ? "🥈 " :
-                place == 3 ? "🥉 " :
-                place + ". ";
+            LinearLayout bar = new LinearLayout(context);
 
-            name.setText(
-                medal + s.name + "    "
-                + String.format(
-                    Locale.ROOT,
-                    "%.2f°C", s.mae));
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBackgroundColor(0xFF344656);
 
-            parent.addView(name);
+            item.addView(
+                    bar,
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(context, 7)));
 
-            ProgressBar bar = new ProgressBar(
-                context, null,
-                android.R.attr.progressBarStyleHorizontal);
+            float fraction = (float) Math.min(
+                    1.0, score.mae / maxError);
 
-            bar.setMax(1000);
+            fraction = Math.max(0.015f, fraction);
 
-            int progress = maxError > 0
-                ? (int)Math.round(
-                    s.mae / maxError * 1000)
-                : 0;
+            View fill = new View(context);
 
-            bar.setProgress(progress);
+            fill.setBackgroundColor(modelColor(score.name));
 
-            bar.setProgressTintList(
-                android.content.res.ColorStateList
-                    .valueOf(
-                        place == 1
-                        ? 0xff75e0a5
-                        : 0xff82caff));
+            bar.addView(
+                    fill,
+                    new LinearLayout.LayoutParams(
+                            0, dp(context, 7), fraction));
 
-            parent.addView(bar,
-                new LinearLayout.LayoutParams(
-                    -1, 18));
+            if (fraction < 1f) {
 
-            TextView details =
-                new TextView(context);
+                View rest = new View(context);
 
-            details.setTextSize(12);
+                bar.addView(
+                        rest,
+                        new LinearLayout.LayoutParams(
+                                0,
+                                dp(context, 7),
+                                1f - fraction));
+            }
 
-            details.setTextColor(0xffaabed0);
+            text(
+                    context, item,
+                    "RMSE: " + number(score.rmse) + "°C"
+                            + "  |  Смещение: "
+                            + signed(score.bias) + "°C",
+                    12, 0xFFAABED0, false);
 
-            details.setText(
-                "Измерений: " + s.count
-                + " · Дней: " + s.days
-                + "\nRMSE: "
-                + String.format(
-                    Locale.ROOT,
-                    "%.2f°C", s.rmse)
-                + " · Смещение: "
-                + String.format(
-                    Locale.ROOT,
-                    "%+.2f°C", s.bias));
+            text(
+                    context, item,
+                    "Измерений: " + score.count
+                            + "  |  Дней: " + score.days,
+                    12, 0xFFAABED0, false);
 
-            details.setPadding(0, 4, 0, 12);
+            if (score.reliable) {
 
-            parent.addView(details);
+                double correction = Math.max(
+                        -5.0,
+                        Math.min(5.0, -score.bias));
+
+                text(
+                        context, item,
+                        "Расчётная поправка: "
+                                + signed(correction) + "°C",
+                        13, 0xFF75E0A5, true);
+
+            } else {
+
+                text(
+                        context, item,
+                        "Предварительная оценка",
+                        12, 0xFFFFB65C, false);
+            }
         }
 
-        TextView winner = new TextView(context);
+        if (!OpenWeather.isEnabled(context)) {
 
-        String best =
-            WeatherAccuracy.bestModel(context);
-
-        winner.setTextSize(15);
-
-        winner.setTextColor(0xff75e0a5);
-
-        if ("auto".equals(best)) {
-
-            winner.setText(
-                "Недостаточно данных для "
-                + "автоматического выбора модели");
-
-        } else {
-
-            winner.setText(
-                "Лучшая модель: " + best);
+            text(
+                    context, parent,
+                    "OpenWeather отключён или API-ключ не указан.",
+                    12, 0xFFAABED0, false);
         }
 
-        parent.addView(winner);
-
-        TextView info = new TextView(context);
-
-        info.setText(
-            "Чем меньше средняя погрешность, "
-            + "тем точнее прогноз.");
-
-        info.setTextSize(12);
-
-        info.setTextColor(0xffaabed0);
-
-        parent.addView(info);
+        text(
+                context, parent,
+                "Для автоматического выбора необходимо "
+                        + "не менее 24 сопоставимых измерений "
+                        + "за три разных дня.",
+                12, 0xFFAABED0, false);
     }
 }
