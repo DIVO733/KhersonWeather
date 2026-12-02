@@ -8,7 +8,10 @@ import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.widget.*;
+import android.text.InputType;
+
 import org.json.*;
+
 import java.net.*;
 import java.io.*;
 import java.text.SimpleDateFormat;
@@ -21,6 +24,7 @@ public class MainActivity extends Activity {
     static final int BLUE = 0xff82caff;
     static final int MUTED = 0xffaabed0;
     static final int WHITE = Color.WHITE;
+    static final int GREEN = 0xff75e0a5;
 
     static final long INTERVAL = 10800000L;
 
@@ -58,27 +62,26 @@ public class MainActivity extends Activity {
     };
 
     LinearLayout root, content;
+
     TextView status;
-    Button refresh;
 
     SharedPreferences prefs;
 
     boolean[] expanded = {
-        false, false, true,
-        false, false, false, false
+        true, false, false, false,
+        false, true, false, false
     };
 
-    Handler handler = new Handler(
-        Looper.getMainLooper());
+    Handler handler =
+        new Handler(Looper.getMainLooper());
 
     Runnable timer = new Runnable() {
+
         public void run() {
 
-            long updated = prefs.getLong(
-                "updated", 0);
-
             if (System.currentTimeMillis()
-                - updated >= INTERVAL) {
+                - prefs.getLong("updated", 0)
+                >= INTERVAL) {
 
                 WeatherWorker.refreshNow(
                     MainActivity.this);
@@ -92,8 +95,10 @@ public class MainActivity extends Activity {
         listener = (p, key) -> {
 
             if ("updated".equals(key)
-                || "models".equals(key)
-                || "history".equals(key)) {
+                || "models_updated".equals(key)
+                || "accuracy_updated".equals(key)
+                || "observations".equals(key)
+                || "selected_model".equals(key)) {
 
                 runOnUiThread(() -> showCache());
             }
@@ -109,20 +114,25 @@ public class MainActivity extends Activity {
         JobScheduler old = (JobScheduler)
             getSystemService(JOB_SCHEDULER_SERVICE);
 
-        if (old != null) old.cancel(120);
+        if (old != null)
+            old.cancel(120);
 
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
         ScrollView scroll = new ScrollView(this);
+
         scroll.setBackgroundColor(BG);
 
         root = new LinearLayout(this);
+
         root.setOrientation(1);
+
         root.setPadding(
             dp(14), dp(16), dp(14), dp(24));
 
         scroll.addView(root);
+
         setContentView(scroll);
 
         text(root, "Херсон", 32, WHITE, true);
@@ -131,23 +141,15 @@ public class MainActivity extends Activity {
             "Загрузка прогноза...",
             13, MUTED, false);
 
-        refresh = new Button(this);
+        button(root, "↻ Обновить прогноз", () -> {
 
-        refresh.setText("↻ Обновить прогноз");
-        refresh.setAllCaps(false);
-        refresh.setTextColor(WHITE);
-        refresh.setBackground(shape(PANEL, 12));
-
-        refresh.setOnClickListener(v -> {
-
-            status.setText("Обновление прогноза...");
+            status.setText("Обновление...");
 
             WeatherWorker.refreshNow(this);
         });
 
-        root.addView(refresh);
-
         content = new LinearLayout(this);
+
         content.setOrientation(1);
 
         root.addView(content);
@@ -165,11 +167,16 @@ public class MainActivity extends Activity {
         prefs.registerOnSharedPreferenceChangeListener(
             listener);
 
+        WeatherAccuracy.prefs(this)
+            .registerOnSharedPreferenceChangeListener(
+                listener);
+
         showCache();
 
         WeatherWorker.refreshNow(this);
 
         handler.removeCallbacks(timer);
+
         handler.postDelayed(timer, 60000);
     }
 
@@ -181,13 +188,18 @@ public class MainActivity extends Activity {
         prefs.unregisterOnSharedPreferenceChangeListener(
             listener);
 
+        WeatherAccuracy.prefs(this)
+            .unregisterOnSharedPreferenceChangeListener(
+                listener);
+
         super.onPause();
     }
 
     static SharedPreferences cache(Context c) {
 
         return c.getSharedPreferences(
-            "weather_cache", Context.MODE_PRIVATE);
+            "weather_cache",
+            Context.MODE_PRIVATE);
     }
 
     static JSONObject request(String url)
@@ -198,25 +210,31 @@ public class MainActivity extends Activity {
                 new URL(url).openConnection();
 
         conn.setConnectTimeout(15000);
+
         conn.setReadTimeout(15000);
 
         try {
 
             if (conn.getResponseCode() != 200)
+
                 throw new IOException(
                     "HTTP " + conn.getResponseCode());
 
             StringBuilder sb = new StringBuilder();
 
-            try (BufferedReader r =
+            try (BufferedReader reader =
                 new BufferedReader(
                     new InputStreamReader(
-                        conn.getInputStream(), "UTF-8"))) {
+                        conn.getInputStream(),
+                        "UTF-8"))) {
 
                 String line;
 
-                while ((line = r.readLine()) != null)
+                while ((line = reader.readLine())
+                    != null) {
+
                     sb.append(line);
+                }
             }
 
             return new JSONObject(sb.toString());
@@ -232,7 +250,9 @@ public class MainActivity extends Activity {
         JSONObject data = request(API);
 
         data.getJSONObject("current");
+
         data.getJSONObject("hourly");
+
         data.getJSONObject("daily");
 
         return data;
@@ -245,31 +265,81 @@ public class MainActivity extends Activity {
 
         long now = System.currentTimeMillis();
 
+        String selected =
+            WeatherAccuracy.selectedModel(context);
+
+        String source = "Open-Meteo Auto";
+
+        // Применяем выбранную модель.
+        // При ошибке оставляем основной прогноз.
+
+        for (int i = 0; i < NAMES.length; i++) {
+
+            if (!NAMES[i].equals(selected))
+                continue;
+
+            try {
+
+                JSONObject chosen = request(
+                    API + "&models=" + MODELS[i]);
+
+                chosen.getJSONObject("current");
+
+                chosen.getJSONObject("hourly");
+
+                chosen.getJSONObject("daily");
+
+                data = chosen;
+
+                source = NAMES[i];
+
+            } catch (Exception ignored) {
+
+                source = "Open-Meteo Auto";
+            }
+
+            break;
+        }
+
         try {
 
             JSONArray history = new JSONArray(
                 p.getString("history", "[]"));
 
-            JSONObject c = data.getJSONObject("current");
+            JSONObject current =
+                data.getJSONObject("current");
 
-            JSONObject item = new JSONObject();
-
-            item.put("time", now);
-            item.put("temperature",
-                c.optDouble("temperature_2m"));
-
-            item.put("pressure",
-                c.optDouble("surface_pressure"));
-
-            item.put("wind",
-                c.optDouble("wind_speed_10m"));
+            double temperature =
+                current.optDouble("temperature_2m");
 
             long last = history.length() == 0 ? 0 :
                 history.getJSONObject(
                     history.length() - 1)
                     .optLong("time");
 
-            if (now - last >= 1800000L) {
+            if (Double.isFinite(temperature)
+                && now - last >= 1800000L) {
+
+                JSONObject item =
+                    new JSONObject();
+
+                item.put("time", now);
+
+                item.put("temperature", temperature);
+
+                item.put("source", source);
+
+                double pressure =
+                    current.optDouble("surface_pressure");
+
+                double wind =
+                    current.optDouble("wind_speed_10m");
+
+                if (Double.isFinite(pressure))
+                    item.put("pressure", pressure);
+
+                if (Double.isFinite(wind))
+                    item.put("wind", wind);
 
                 history.put(item);
             }
@@ -278,13 +348,13 @@ public class MainActivity extends Activity {
 
             for (int i = 0; i < history.length(); i++) {
 
-                JSONObject old =
+                JSONObject item =
                     history.getJSONObject(i);
 
-                if (now - old.optLong("time")
+                if (now - item.optLong("time")
                     <= 30L * 86400000L) {
 
-                    clean.put(old);
+                    clean.put(item);
                 }
             }
 
@@ -295,8 +365,13 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
 
         p.edit()
+
             .putString("data", data.toString())
+
+            .putString("display_source", source)
+
             .putLong("updated", now)
+
             .apply();
 
         WeatherWidget.updateAll(context);
@@ -313,18 +388,28 @@ public class MainActivity extends Activity {
             try {
 
                 String url = BASE
+
                     + "&hourly=temperature_2m,"
                     + "wind_speed_10m,surface_pressure"
+
                     + "&daily=temperature_2m_max,"
                     + "temperature_2m_min"
-                    + "&forecast_days=2"
+
+                    + "&forecast_days=3"
+
                     + "&models=" + MODELS[i];
 
                 JSONObject result = request(url);
 
-                JSONObject item = new JSONObject();
+                result.getJSONObject("hourly");
+
+                result.getJSONObject("daily");
+
+                JSONObject item =
+                    new JSONObject();
 
                 item.put("name", NAMES[i]);
+
                 item.put("data", result);
 
                 models.put(item);
@@ -333,9 +418,11 @@ public class MainActivity extends Activity {
 
                 try {
 
-                    JSONObject item = new JSONObject();
+                    JSONObject item =
+                        new JSONObject();
 
                     item.put("name", NAMES[i]);
+
                     item.put("error", true);
 
                     models.put(item);
@@ -345,16 +432,20 @@ public class MainActivity extends Activity {
         }
 
         p.edit()
+
             .putString("models", models.toString())
+
             .putLong("models_updated",
                 System.currentTimeMillis())
+
             .apply();
     }
 
     static String date(long time, String pattern) {
 
-        SimpleDateFormat f = new SimpleDateFormat(
-            pattern, new Locale("ru"));
+        SimpleDateFormat f =
+            new SimpleDateFormat(
+                pattern, new Locale("ru"));
 
         f.setTimeZone(
             TimeZone.getTimeZone("Europe/Kyiv"));
@@ -364,15 +455,23 @@ public class MainActivity extends Activity {
 
     static String temp(double n) {
 
-        if (Double.isNaN(n)) return "—";
+        if (!Double.isFinite(n)) return "—";
 
         return String.format(
             Locale.ROOT, "%+.0f°", n);
     }
 
+    static String precise(double n) {
+
+        if (!Double.isFinite(n)) return "—";
+
+        return String.format(
+            Locale.ROOT, "%+.1f°C", n);
+    }
+
     static String num(double n) {
 
-        if (Double.isNaN(n)) return "—";
+        if (!Double.isFinite(n)) return "—";
 
         return String.format(
             Locale.ROOT, "%.1f", n);
@@ -380,14 +479,14 @@ public class MainActivity extends Activity {
 
     static String integer(double n) {
 
-        if (Double.isNaN(n)) return "—";
+        if (!Double.isFinite(n)) return "—";
 
         return String.valueOf(Math.round(n));
     }
 
     static String dir(double n) {
 
-        if (Double.isNaN(n)) return "—";
+        if (!Double.isFinite(n)) return "—";
 
         String[] dirs = {
             "С", "СВ", "В", "ЮВ",
@@ -401,14 +500,18 @@ public class MainActivity extends Activity {
 
     static String icon(int c, boolean day) {
 
-        if (c == 0) return day ? "☀️" : "🌙";
+        if (c < 0) return "—";
+
+        if (c == 0)
+            return day ? "☀️" : "🌙";
 
         if (c == 1 || c == 2)
             return day ? "🌤️" : "☁️";
 
         if (c == 3) return "☁️";
 
-        if (c == 45 || c == 48) return "🌫️";
+        if (c == 45 || c == 48)
+            return "🌫️";
 
         if (c >= 95) return "⛈️";
 
@@ -476,6 +579,14 @@ public class MainActivity extends Activity {
             Double.NaN : a.optDouble(i);
     }
 
+    static int code(JSONObject o, int i) {
+
+        double value = val(o, "weather_code", i);
+
+        return Double.isFinite(value)
+            ? (int)value : -1;
+    }
+
     static String timeOnly(String s) {
 
         return s.length() >= 16 ?
@@ -485,14 +596,17 @@ public class MainActivity extends Activity {
     int dp(int n) {
 
         return Math.round(n *
-            getResources().getDisplayMetrics().density);
+            getResources()
+                .getDisplayMetrics().density);
     }
 
     GradientDrawable shape(int color, int radius) {
 
-        GradientDrawable d = new GradientDrawable();
+        GradientDrawable d =
+            new GradientDrawable();
 
         d.setColor(color);
+
         d.setCornerRadius(dp(radius));
 
         return d;
@@ -505,8 +619,11 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
 
         t.setText(value);
+
         t.setTextSize(size);
+
         t.setTextColor(color);
+
         t.setPadding(0, dp(3), 0, dp(3));
 
         if (bold)
@@ -517,11 +634,37 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    void button(
+        LinearLayout parent,
+        String title,
+        Runnable action) {
+
+        Button b = new Button(this);
+
+        b.setText(title);
+
+        b.setAllCaps(false);
+
+        b.setTextColor(WHITE);
+
+        b.setBackground(shape(0xff30485e, 10));
+
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(-1, -2);
+
+        lp.setMargins(0, dp(6), 0, dp(6));
+
+        parent.addView(b, lp);
+
+        b.setOnClickListener(v -> action.run());
+    }
+
     LinearLayout card(LinearLayout parent) {
 
         LinearLayout box = new LinearLayout(this);
 
         box.setOrientation(1);
+
         box.setBackground(shape(PANEL, 14));
 
         box.setPadding(
@@ -576,7 +719,8 @@ public class MainActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
 
             head.setText(
-                (expanded[i] ? "▼ " : "▶ ") + title);
+                (expanded[i] ? "▼ " : "▶ ")
+                + title);
         });
 
         return body;
@@ -586,7 +730,19 @@ public class MainActivity extends Activity {
 
         String raw = prefs.getString("data", "");
 
-        if (raw.isEmpty()) return;
+        if (raw.isEmpty()) {
+
+            content.removeAllViews();
+
+            text(content,
+                "Ожидание данных погоды",
+                16, MUTED, false);
+
+            renderAccuracy(
+                section("Точность прогнозов", 5));
+
+            return;
+        }
 
         try {
 
@@ -606,7 +762,9 @@ public class MainActivity extends Activity {
     void render(JSONObject data) throws Exception {
 
         JSONObject c = data.getJSONObject("current");
+
         JSONObject h = data.getJSONObject("hourly");
+
         JSONObject d = data.getJSONObject("daily");
 
         content.removeAllViews();
@@ -615,53 +773,90 @@ public class MainActivity extends Activity {
 
         int wc = c.optInt("weather_code", -1);
 
+        String source = prefs.getString(
+            "display_source", "Open-Meteo Auto");
+
+        text(box, "Источник: " + source,
+            14, GREEN, true);
+
         text(box,
+
             icon(wc, c.optInt("is_day", 1) == 1)
-            + " " + temp(c.optDouble("temperature_2m")),
+
+            + " " + temp(
+                c.optDouble("temperature_2m")),
+
             52, WHITE, true);
 
-        text(box, weather(wc), 20, WHITE, false);
+        text(box, weather(wc),
+            20, WHITE, false);
 
         text(box, "Ощущается: " +
             temp(c.optDouble("apparent_temperature")),
             17, MUTED, false);
 
+        if (WeatherObservations.isFresh(this)) {
+
+            text(box, "Фактически: " +
+                precise(WeatherObservations
+                    .latestTemperature(this)),
+                19, GREEN, true);
+
+            text(box,
+                WeatherObservations.latestSource(this)
+                + " · " +
+                date(WeatherObservations
+                    .latestTime(this), "HH:mm"),
+                12, MUTED, false);
+        }
+
         divider(box);
 
         text(box, "Ветер: " +
             dir(c.optDouble("wind_direction_10m"))
-            + " " + num(c.optDouble("wind_speed_10m"))
-            + " м/с", 17, WHITE, false);
+            + " " +
+            num(c.optDouble("wind_speed_10m"))
+            + " м/с",
+            17, WHITE, false);
 
         text(box, "Порывы: " +
             num(c.optDouble("wind_gusts_10m"))
-            + " м/с", 16, WHITE, false);
+            + " м/с",
+            16, WHITE, false);
 
         text(box, "Давление: " +
             integer(c.optDouble("surface_pressure"))
-            + " гПа", 16, WHITE, false);
+            + " гПа",
+            16, WHITE, false);
 
         text(box, "Влажность: " +
             integer(c.optDouble("relative_humidity_2m"))
-            + "%", 16, WHITE, false);
+            + "%",
+            16, WHITE, false);
 
         divider(box);
 
         JSONArray rise = d.optJSONArray("sunrise");
+
         JSONArray set = d.optJSONArray("sunset");
 
         if (rise != null && set != null) {
 
-            text(box, "🌅 Восход: " +
+            text(box,
+
+                "🌅 Восход: " +
                 timeOnly(rise.optString(0))
-                + "     🌇 Закат: " +
+
+                + "    🌇 Закат: " +
                 timeOnly(set.optString(0)),
+
                 15, WHITE, false);
         }
 
         JSONArray times = h.getJSONArray("time");
 
-        String now = date(System.currentTimeMillis(),
+        String now = date(
+            System.currentTimeMillis(),
             "yyyy-MM-dd'T'HH':00'");
 
         int start = 0;
@@ -699,40 +894,47 @@ public class MainActivity extends Activity {
         JSONArray dates = d.getJSONArray("time");
 
         for (int i = 0;
-            i < Math.min(7, dates.length()); i++) {
+            i < Math.min(7, dates.length());
+            i++) {
 
-            SimpleDateFormat input =
-                new SimpleDateFormat(
-                    "yyyy-MM-dd", Locale.ROOT);
-
-            SimpleDateFormat output =
-                new SimpleDateFormat(
-                    "EEE, dd.MM", new Locale("ru"));
-
-            int code = (int)val(d, "weather_code", i);
+            int wcDay = code(d, i);
 
             text(week,
-                output.format(
-                    input.parse(dates.getString(i)))
-                + "  " + icon(code, true) + "  "
-                + temp(val(d, "temperature_2m_min", i))
-                + " / "
-                + temp(val(d, "temperature_2m_max", i)),
+
+                dates.optString(i)
+
+                + "  " + icon(wcDay, true)
+
+                + "  " +
+                temp(val(d, "temperature_2m_min", i))
+
+                + " / " +
+                temp(val(d, "temperature_2m_max", i)),
+
                 18, BLUE, true);
 
-            text(week, weather(code) + " · Осадки "
-                + integer(val(d,
-                    "precipitation_probability_max", i))
-                + "%", 13, MUTED, false);
+            text(week, weather(wcDay)
 
-            text(week, "Ветер "
-                + dir(val(d,
+                + " · Осадки " +
+                integer(val(d,
+                    "precipitation_probability_max", i))
+                + "%",
+
+                13, MUTED, false);
+
+            text(week, "Ветер " +
+
+                dir(val(d,
                     "wind_direction_10m_dominant", i))
-                + " до "
-                + num(val(d, "wind_speed_10m_max", i))
-                + " м/с · Порывы "
-                + num(val(d, "wind_gusts_10m_max", i))
+
+                + " до " +
+                num(val(d, "wind_speed_10m_max", i))
+
+                + " м/с · Порывы " +
+                num(val(d, "wind_gusts_10m_max", i))
+
                 + " м/с",
+
                 13, MUTED, false);
 
             divider(week);
@@ -751,7 +953,7 @@ public class MainActivity extends Activity {
 
         addGraph(graphs, h, start,
             "Ветер, м/с",
-            "wind_speed_10m", 0xff75e0a5);
+            "wind_speed_10m", GREEN);
 
         text(graphs, "Направление ветра",
             15, WHITE, true);
@@ -761,126 +963,87 @@ public class MainActivity extends Activity {
             i += 3) {
 
             text(graphs,
+
                 timeOnly(times.optString(i))
+
                 + "  " +
                 dir(val(h, "wind_direction_10m", i))
+
                 + "  " +
                 num(val(h, "wind_speed_10m", i))
+
                 + " м/с",
+
                 13, MUTED, false);
         }
 
-        LinearLayout models =
-            section("🌍 Сравнение моделей", 4);
+        renderModels(
+            section("🌍 Сравнение моделей", 4));
 
-        renderModels(models);
+        renderAccuracy(
+            section("🏆 Точность прогнозов", 5));
 
-        LinearLayout history =
-            section("📊 История и точность", 5);
+        renderHistory(
+            section("📊 История погоды", 6));
 
-        renderHistory(history);
-
-        LinearLayout settings =
-            section("⚙ Настройки виджета", 6);
-
-        int opacity = prefs.getInt(
-            "widget_opacity", 90);
-
-        TextView label = text(settings,
-            "Непрозрачность: " + opacity + "%",
-            16, WHITE, false);
-
-        SeekBar seek = new SeekBar(this);
-
-        seek.setMax(100);
-        seek.setProgress(opacity);
-
-        settings.addView(seek);
-
-        seek.setOnSeekBarChangeListener(
-            new SeekBar.OnSeekBarChangeListener() {
-
-                public void onProgressChanged(
-                    SeekBar s, int value, boolean user) {
-
-                    label.setText(
-                        "Непрозрачность: " + value + "%");
-                }
-
-                public void onStartTrackingTouch(
-                    SeekBar s) {}
-
-                public void onStopTrackingTouch(
-                    SeekBar s) {
-
-                    prefs.edit()
-                        .putInt("widget_opacity",
-                            s.getProgress())
-                        .apply();
-
-                    WeatherWidget.updateAll(
-                        MainActivity.this);
-                }
-            });
-
-        text(settings,
-            "Автообновление каждые 3 часа",
-            14, MUTED, false);
-
-        Button battery = new Button(this);
-
-        battery.setAllCaps(false);
-
-        battery.setText(
-            "Настройки батареи приложения");
-
-        battery.setOnClickListener(v -> {
-
-            Intent intent = new Intent(
-                android.provider.Settings
-                    .ACTION_APPLICATION_DETAILS_SETTINGS);
-
-            intent.setData(android.net.Uri.parse(
-                "package:" + getPackageName()));
-
-            startActivity(intent);
-        });
-
-        settings.addView(battery);
+        renderSettings(
+            section("⚙ Настройки", 7));
 
         text(content,
-            "Open-Meteo · Версия 2.0",
+            "Погода Херсон · Версия 2.1",
             12, MUTED, false);
     }
 
-    void hour(LinearLayout box, JSONObject h, int i)
-        throws Exception {
+    void hour(
+        LinearLayout box,
+        JSONObject h,
+        int i) throws Exception {
 
-        String t = h.getJSONArray("time").getString(i);
+        String t = h.getJSONArray("time")
+            .getString(i);
 
-        int wc = (int)val(h, "weather_code", i);
+        int wc = code(h, i);
 
         text(box,
+
             t.substring(8, 10) + "."
-            + t.substring(5, 7) + "  "
-            + timeOnly(t) + "   "
-            + icon(wc, val(h, "is_day", i) == 1)
-            + "   " + temp(val(h, "temperature_2m", i)),
+            + t.substring(5, 7)
+
+            + "  " + timeOnly(t)
+
+            + "   " +
+            icon(wc, val(h, "is_day", i) == 1)
+
+            + "   " +
+            temp(val(h, "temperature_2m", i)),
+
             17, WHITE, true);
 
-        text(box, "Ветер "
-            + dir(val(h, "wind_direction_10m", i))
-            + " " + num(val(h, "wind_speed_10m", i))
-            + " · Порывы "
-            + num(val(h, "wind_gusts_10m", i))
-            + " м/с", 13, MUTED, false);
+        text(box, "Ветер " +
 
-        text(box, "Давл. "
-            + integer(val(h, "surface_pressure", i))
-            + " гПа · Осадки "
-            + integer(val(h,
+            dir(val(h, "wind_direction_10m", i))
+
+            + " " +
+            num(val(h, "wind_speed_10m", i))
+
+            + " · Порывы " +
+            num(val(h, "wind_gusts_10m", i))
+
+            + " м/с",
+
+            13, MUTED, false);
+
+        text(box, "Давл. " +
+
+            integer(val(h, "surface_pressure", i))
+
+            + " гПа · Осадки " +
+            integer(val(h,
                 "precipitation_probability", i))
-            + "%", 13, MUTED, false);
+
+            + "%",
+
+            13, MUTED, false);
 
         divider(box);
     }
@@ -895,54 +1058,108 @@ public class MainActivity extends Activity {
             if (models.length() == 0) {
 
                 text(box,
-                    "Ожидание данных погодных моделей",
+                    "Ожидание данных моделей",
                     14, MUTED, false);
 
                 return;
             }
 
-            for (int i = 0; i < models.length(); i++) {
+            String now = date(
+                System.currentTimeMillis(),
+                "yyyy-MM-dd'T'HH':00'");
+
+            for (int i = 0;
+                i < models.length(); i++) {
 
                 JSONObject item =
                     models.getJSONObject(i);
 
-                text(box, item.optString("name"),
-                    17, BLUE, true);
+                String name = item.optString("name");
+
+                text(box, name,
+                    18, BLUE, true);
 
                 if (item.optBoolean("error")) {
 
                     text(box, "Источник недоступен",
                         13, MUTED, false);
 
+                    divider(box);
+
                     continue;
                 }
 
-                JSONObject d = item
-                    .getJSONObject("data")
-                    .getJSONObject("daily");
+                JSONObject data =
+                    item.getJSONObject("data");
 
-                text(box, "Сегодня: "
-                    + temp(val(d,
+                JSONObject daily =
+                    data.getJSONObject("daily");
+
+                JSONObject hourly =
+                    data.getJSONObject("hourly");
+
+                JSONArray times =
+                    hourly.getJSONArray("time");
+
+                for (int j = 0;
+                    j < times.length(); j++) {
+
+                    if (now.equals(
+                        times.optString(j))) {
+
+                        text(box, "Сейчас: " +
+
+                            precise(val(hourly,
+                                "temperature_2m", j)),
+
+                            21, WHITE, true);
+
+                        text(box, "Ветер: " +
+
+                            num(val(hourly,
+                                "wind_speed_10m", j))
+
+                            + " м/с",
+
+                            14, MUTED, false);
+
+                        break;
+                    }
+                }
+
+                text(box, "Сегодня: " +
+
+                    temp(val(daily,
                         "temperature_2m_min", 0))
-                    + " / "
-                    + temp(val(d,
-                        "temperature_2m_max", 0)),
-                    16, WHITE, false);
 
-                text(box, "Завтра: "
-                    + temp(val(d,
+                    + " / " +
+
+                    temp(val(daily,
+                        "temperature_2m_max", 0)),
+
+                    15, WHITE, false);
+
+                text(box, "Завтра: " +
+
+                    temp(val(daily,
                         "temperature_2m_min", 1))
-                    + " / "
-                    + temp(val(d,
+
+                    + " / " +
+
+                    temp(val(daily,
                         "temperature_2m_max", 1)),
-                    16, WHITE, false);
+
+                    15, WHITE, false);
 
                 divider(box);
             }
 
             text(box, "Обновлено: " +
+
                 date(prefs.getLong(
-                    "models_updated", 0), "dd.MM HH:mm"),
+                    "models_updated", 0),
+                    "dd.MM HH:mm"),
+
                 12, MUTED, false);
 
         } catch (Exception e) {
@@ -952,6 +1169,267 @@ public class MainActivity extends Activity {
         }
     }
 
+    void renderAccuracy(LinearLayout box) {
+
+        text(box,
+            "Фактические наблюдения",
+            19, BLUE, true);
+
+        text(box,
+            WeatherObservations.status(this),
+            13, MUTED, false);
+
+        double actual =
+            WeatherObservations.latestTemperature(this);
+
+        if (Double.isFinite(actual)) {
+
+            text(box, precise(actual),
+                32, GREEN, true);
+
+            text(box,
+
+                WeatherObservations.latestSource(this)
+
+                + " · " +
+
+                date(WeatherObservations.latestTime(this),
+                    "dd.MM HH:mm"),
+
+                13, MUTED, false);
+
+            if (!WeatherObservations.isFresh(this)) {
+
+                text(box,
+                    "Измерение устарело",
+                    13, 0xffffb454, false);
+            }
+        }
+
+        button(box,
+            "＋ Внести фактическую температуру",
+            () -> manualDialog());
+
+        divider(box);
+
+        WeatherCharts.addRanking(this, box);
+
+        divider(box);
+
+        WeatherCharts.addTo(this, box);
+
+        divider(box);
+
+        String selected =
+            WeatherAccuracy.selectedModel(this);
+
+        text(box,
+
+            "Выбранная модель: " +
+
+            ("auto".equals(selected)
+                ? "Open-Meteo Auto" : selected),
+
+            16, GREEN, true);
+
+        button(box,
+            "Выбрать источник прогноза",
+            () -> modelDialog());
+
+        text(box,
+
+            "Автоматический рейтинг: последние "
+            + "10 суток. Сравниваются прогнозы "
+            + "на 24–27 часов вперёд.",
+
+            13, MUTED, false);
+    }
+
+    void manualDialog() {
+
+        LinearLayout layout =
+            new LinearLayout(this);
+
+        layout.setOrientation(1);
+
+        layout.setPadding(
+            dp(20), dp(8), dp(20), dp(8));
+
+        text(layout,
+            "Первый термометр, °C",
+            15, WHITE, false);
+
+        EditText first = new EditText(this);
+
+        first.setSingleLine(true);
+
+        first.setHint("Например: -5.8");
+
+        first.setInputType(
+            InputType.TYPE_CLASS_NUMBER
+            | InputType.TYPE_NUMBER_FLAG_DECIMAL
+            | InputType.TYPE_NUMBER_FLAG_SIGNED);
+
+        layout.addView(first);
+
+        text(layout,
+            "Второй термометр, °C (необязательно)",
+            15, WHITE, false);
+
+        EditText second = new EditText(this);
+
+        second.setSingleLine(true);
+
+        second.setHint("Например: -6.2");
+
+        second.setInputType(
+            InputType.TYPE_CLASS_NUMBER
+            | InputType.TYPE_NUMBER_FLAG_DECIMAL
+            | InputType.TYPE_NUMBER_FLAG_SIGNED);
+
+        layout.addView(second);
+
+        text(layout,
+            "Измерение сохраняется на текущее время.",
+            13, MUTED, false);
+
+        AlertDialog dialog =
+            new AlertDialog.Builder(this)
+
+                .setTitle("Фактическая температура")
+
+                .setView(layout)
+
+                .setNegativeButton("Отмена", null)
+
+                .setPositiveButton("Сохранить", null)
+
+                .create();
+
+        dialog.setOnShowListener(v -> {
+
+            dialog.getButton(
+                AlertDialog.BUTTON_POSITIVE)
+
+                .setOnClickListener(b -> {
+
+                    try {
+
+                        String a = first.getText()
+                            .toString().trim()
+                            .replace(",", ".");
+
+                        String z = second.getText()
+                            .toString().trim()
+                            .replace(",", ".");
+
+                        double t1 =
+                            Double.parseDouble(a);
+
+                        boolean saved;
+
+                        if (z.isEmpty()) {
+
+                            saved =
+                                WeatherObservations
+                                    .addManual(this, t1);
+
+                        } else {
+
+                            double t2 =
+                                Double.parseDouble(z);
+
+                            saved =
+                                WeatherObservations
+                                    .addTwoSensors(
+                                        this, t1, t2);
+                        }
+
+                        if (!saved)
+                            throw new Exception();
+
+                        dialog.dismiss();
+
+                        showCache();
+
+                        WeatherWidget.updateAll(this);
+
+                        Toast.makeText(this,
+                            "Измерение сохранено",
+                            Toast.LENGTH_SHORT).show();
+
+                    } catch (Exception e) {
+
+                        Toast.makeText(this,
+                            "Проверь температуру",
+                            Toast.LENGTH_SHORT).show();
+                    }
+                });
+        });
+
+        dialog.show();
+    }
+
+    void modelDialog() {
+
+        String[] labels = {
+
+            "Автоматически — лучшая модель",
+
+            "ECMWF — Европа",
+
+            "ICON — Германия",
+
+            "GFS — США",
+
+            "GEM — Канада",
+
+            "UKMO — Великобритания"
+        };
+
+        String[] values = {
+
+            "auto", "ECMWF", "ICON",
+            "GFS", "GEM", "UKMO"
+        };
+
+        String current =
+            WeatherAccuracy.prefs(this)
+                .getString("selected_model", "auto");
+
+        int checked = 0;
+
+        for (int i = 0; i < values.length; i++) {
+
+            if (values[i].equals(current))
+                checked = i;
+        }
+
+        new AlertDialog.Builder(this)
+
+            .setTitle("Источник прогноза")
+
+            .setSingleChoiceItems(
+                labels, checked, (dialog, which) -> {
+
+                    WeatherAccuracy.setSelectedModel(
+                        this, values[which]);
+
+                    dialog.dismiss();
+
+                    showCache();
+
+                    status.setText(
+                        "Загрузка выбранной модели...");
+
+                    WeatherWorker.refreshNow(this);
+                })
+
+            .setNegativeButton("Отмена", null)
+
+            .show();
+    }
+
     void renderHistory(LinearLayout box) {
 
         try {
@@ -959,16 +1437,12 @@ public class MainActivity extends Activity {
             JSONArray history = new JSONArray(
                 prefs.getString("history", "[]"));
 
-            text(box, "Записей: " + history.length(),
+            text(box, "Расчётная погода · 30 дней",
                 16, BLUE, true);
 
             text(box,
-                "История расчётной погоды Open-Meteo",
-                13, MUTED, false);
-
-            text(box,
-                "Хранение данных: 30 дней",
-                13, MUTED, false);
+                "Записей: " + history.length(),
+                14, MUTED, false);
 
             int start = Math.max(
                 0, history.length() - 48);
@@ -995,50 +1469,160 @@ public class MainActivity extends Activity {
 
             if (values.length > 1) {
 
-                text(box, "История температуры, °C",
-                    15, WHITE, true);
+                box.addView(
+                    new Graph(values, labels,
+                        0xffffb454),
 
-                box.addView(new Graph(
-                    values, labels, 0xffffb454),
                     new LinearLayout.LayoutParams(
                         -1, dp(190)));
             }
 
             for (int i = history.length() - 1;
-                i >= Math.max(0, history.length() - 8);
+                i >= Math.max(0, history.length() - 10);
                 i--) {
 
                 JSONObject item =
                     history.getJSONObject(i);
 
                 text(box,
+
                     date(item.optLong("time"),
                         "dd.MM HH:mm")
-                    + "   "
-                    + temp(item.optDouble("temperature"))
-                    + "   "
-                    + integer(item.optDouble("pressure"))
+
+                    + "  " +
+                    precise(item.optDouble(
+                        "temperature"))
+
+                    + "  " +
+                    integer(item.optDouble(
+                        "pressure"))
+
                     + " гПа",
+
                     13, WHITE, false);
             }
 
             divider(box);
 
-            text(box, "Рейтинг точности",
+            text(box, "Фактические измерения",
                 17, BLUE, true);
 
-            text(box,
-                "Для расчёта необходимы независимые "
-                + "фактические наблюдения. "
-                + "Рейтинг пока не рассчитан.",
-                14, MUTED, false);
+            JSONArray observations =
+                WeatherAccuracy.chartData(this);
+
+            for (int i = observations.length() - 1;
+                i >= Math.max(
+                    0, observations.length() - 15);
+                i--) {
+
+                JSONObject item =
+                    observations.getJSONObject(i);
+
+                text(box,
+
+                    date(item.optLong("time"),
+                        "dd.MM HH:mm")
+
+                    + "  " +
+                    precise(item.optDouble("actual")),
+
+                    14, GREEN, false);
+            }
+
+            if (observations.length() == 0) {
+
+                text(box,
+                    "Измерений пока нет",
+                    14, MUTED, false);
+            }
 
         } catch (Exception ignored) {}
     }
 
-    void addGraph(LinearLayout box,
-        JSONObject h, int start,
-        String title, String key, int color) {
+    void renderSettings(LinearLayout box) {
+
+        button(box, "Источник прогноза",
+            () -> modelDialog());
+
+        divider(box);
+
+        int opacity = prefs.getInt(
+            "widget_opacity", 90);
+
+        TextView label = text(box,
+
+            "Непрозрачность виджета: "
+            + opacity + "%",
+
+            16, WHITE, false);
+
+        SeekBar seek = new SeekBar(this);
+
+        seek.setMax(100);
+
+        seek.setProgress(opacity);
+
+        box.addView(seek);
+
+        seek.setOnSeekBarChangeListener(
+            new SeekBar.OnSeekBarChangeListener() {
+
+                public void onProgressChanged(
+                    SeekBar s, int value,
+                    boolean user) {
+
+                    label.setText(
+                        "Непрозрачность виджета: "
+                        + value + "%");
+                }
+
+                public void onStartTrackingTouch(
+                    SeekBar s) {}
+
+                public void onStopTrackingTouch(
+                    SeekBar s) {
+
+                    prefs.edit()
+                        .putInt("widget_opacity",
+                            s.getProgress())
+                        .apply();
+
+                    WeatherWidget.updateAll(
+                        MainActivity.this);
+                }
+            });
+
+        text(box,
+            "Фоновое обновление каждые 3 часа",
+            14, MUTED, false);
+
+        button(box,
+            "Настройки батареи приложения", () -> {
+
+                Intent intent = new Intent(
+
+                    android.provider.Settings
+                        .ACTION_APPLICATION_DETAILS_SETTINGS);
+
+                intent.setData(android.net.Uri.parse(
+
+                    "package:" + getPackageName()));
+
+                startActivity(intent);
+            });
+
+        text(box,
+            "Tuya: подключение отложено",
+            13, MUTED, false);
+    }
+
+    void addGraph(
+        LinearLayout box,
+        JSONObject h,
+        int start,
+        String title,
+        String key,
+        int color) {
 
         JSONArray times = h.optJSONArray("time");
 
@@ -1063,28 +1647,33 @@ public class MainActivity extends Activity {
 
         text(box, title, 16, WHITE, true);
 
-        box.addView(new Graph(
-            values, labels, color),
+        box.addView(
+
+            new Graph(values, labels, color),
+
             new LinearLayout.LayoutParams(
                 -1, dp(190)));
     }
 
     class Graph extends View {
 
-        double[] values;
-        String[] labels;
+        final double[] values;
 
-        int color;
+        final String[] labels;
 
-        Paint p = new Paint(
-            Paint.ANTI_ALIAS_FLAG);
+        final int color;
+
+        final Paint p =
+            new Paint(Paint.ANTI_ALIAS_FLAG);
 
         Graph(double[] v, String[] l, int c) {
 
             super(MainActivity.this);
 
             values = v;
+
             labels = l;
+
             color = c;
         }
 
@@ -1096,39 +1685,61 @@ public class MainActivity extends Activity {
             if (values.length < 2) return;
 
             double min = Double.POSITIVE_INFINITY;
+
             double max = Double.NEGATIVE_INFINITY;
 
             for (double v : values) {
 
-                if (Double.isNaN(v)) continue;
+                if (!Double.isFinite(v))
+                    continue;
 
                 min = Math.min(min, v);
+
                 max = Math.max(max, v);
             }
 
-            if (!Double.isFinite(min)) return;
+            if (!Double.isFinite(min)) {
+
+                p.setColor(MUTED);
+
+                p.setTextSize(dp(14));
+
+                canvas.drawText(
+                    "Нет данных",
+                    dp(12), dp(35), p);
+
+                return;
+            }
 
             if (max == min) {
 
                 max += 1;
+
                 min -= 1;
             }
 
             float left = dp(45);
+
             float right = getWidth() - dp(12);
+
             float top = dp(15);
+
             float bottom = getHeight() - dp(30);
 
+            if (right <= left || bottom <= top)
+                return;
+
             p.setTextSize(dp(10));
+
             p.setStrokeWidth(dp(1));
 
             for (int i = 0; i <= 4; i++) {
 
-                float y = top
-                    + (bottom - top) * i / 4f;
+                float y = top +
+                    (bottom - top) * i / 4f;
 
-                double value = max
-                    - (max - min) * i / 4.0;
+                double value = max -
+                    (max - min) * i / 4.0;
 
                 p.setColor(0xff344658);
 
@@ -1138,31 +1749,42 @@ public class MainActivity extends Activity {
                 p.setColor(MUTED);
 
                 canvas.drawText(
-                    num(value), 0, y + dp(3), p);
+                    num(value),
+                    0, y + dp(3), p);
             }
 
             p.setColor(color);
+
             p.setStrokeWidth(dp(2));
 
-            for (int i = 1; i < values.length; i++) {
+            for (int i = 1;
+                i < values.length; i++) {
 
-                if (Double.isNaN(values[i])
-                    || Double.isNaN(values[i - 1]))
+                if (!Double.isFinite(values[i])
+                    || !Double.isFinite(values[i - 1]))
                     continue;
 
-                float x1 = left + (right - left)
-                    * (i - 1) / (values.length - 1);
+                float x1 = left +
+                    (right - left) * (i - 1)
+                    / (values.length - 1);
 
-                float x2 = left + (right - left)
-                    * i / (values.length - 1);
+                float x2 = left +
+                    (right - left) * i
+                    / (values.length - 1);
 
                 float y1 = bottom - (float)(
+
                     (values[i - 1] - min)
-                    / (max - min)) * (bottom - top);
+                    / (max - min))
+
+                    * (bottom - top);
 
                 float y2 = bottom - (float)(
+
                     (values[i] - min)
-                    / (max - min)) * (bottom - top);
+                    / (max - min))
+
+                    * (bottom - top);
 
                 canvas.drawLine(
                     x1, y1, x2, y2, p);
@@ -1175,25 +1797,30 @@ public class MainActivity extends Activity {
 
             for (int i = 0; i < 4; i++) {
 
-                int index = i
-                    * (values.length - 1) / 3;
+                int index =
+                    i * (values.length - 1) / 3;
 
-                float x = left + (right - left)
-                    * index / (values.length - 1);
+                float x = left +
+                    (right - left) * index
+                    / (values.length - 1);
 
                 String label = labels[index];
 
                 if (label.length() > 5)
+
                     label = label.substring(
                         label.length() - 5);
 
                 float w = p.measureText(label);
 
                 x = Math.max(0,
+
                     Math.min(x - w / 2,
+
                         getWidth() - w));
 
-                canvas.drawText(label, x,
+                canvas.drawText(
+                    label, x,
                     bottom + dp(18), p);
             }
         }
