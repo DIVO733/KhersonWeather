@@ -1,9 +1,14 @@
 package ua.kherson.weather;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+
 import androidx.work.*;
+
 import java.util.concurrent.TimeUnit;
+
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 public class WeatherWorker extends Worker {
 
@@ -29,60 +34,135 @@ public class WeatherWorker extends Worker {
     @Override
     public Result doWork() {
 
-        Context context = getApplicationContext();
+        Context context =
+            getApplicationContext();
 
         synchronized (LOCK) {
 
-            try {
+            boolean forecastError = false;
 
-                if (isStopped())
-                    return Result.retry();
+            SharedPreferences prefs =
+                MainActivity.cache(context);
 
-                boolean manual = getInputData()
-                    .getBoolean("manual", false);
+            boolean manual = getInputData()
+                .getBoolean("manual", false);
 
-                long updated = MainActivity
-                    .cache(context)
-                    .getLong("updated", 0);
+            long now =
+                System.currentTimeMillis();
 
-                long now = System.currentTimeMillis();
+            long updated =
+                prefs.getLong("updated", 0);
 
-                if (manual || now - updated >= INTERVAL) {
+            long modelsUpdated =
+                prefs.getLong("models_updated", 0);
+
+            // 1. Основной прогноз погоды.
+
+            if (manual ||
+                now - updated >= INTERVAL) {
+
+                try {
 
                     JSONObject data =
                         MainActivity.fetch();
 
-                    MainActivity.save(context, data);
+                    MainActivity.save(
+                        context, data);
+
+                } catch (Exception e) {
+
+                    forecastError = true;
                 }
+            }
 
-                long modelsUpdated = MainActivity
-                    .cache(context)
-                    .getLong("models_updated", 0);
+            if (isStopped())
+                return Result.retry();
 
-                if (manual ||
-                    now - modelsUpdated >= INTERVAL) {
+            // 2. Загрузка пяти погодных моделей.
 
-                    if (!isStopped()) {
+            if (manual ||
+                now - modelsUpdated >= INTERVAL) {
 
-                        MainActivity.fetchModels(context);
-                    }
+                try {
+
+                    MainActivity.fetchModels(
+                        context);
+
+                    String raw =
+                        prefs.getString(
+                            "models", "[]");
+
+                    JSONArray models =
+                        new JSONArray(raw);
+
+                    // Сохраняем прогнозы
+                    // для будущего сравнения.
+
+                    WeatherAccuracy.saveForecasts(
+                        context, models);
+
+                } catch (Exception e) {
+
+                    forecastError = true;
                 }
+            }
 
-                WeatherWidget.updateAll(context);
+            if (isStopped())
+                return Result.retry();
 
-                return Result.success();
+            // 3. Фактические метеонаблюдения.
 
-            } catch (Exception e) {
+            try {
 
-                WeatherWidget.updateAll(context);
+                WeatherObservations.fetch(
+                    context);
 
-                if (getRunAttemptCount() >= 5) {
+            } catch (Exception ignored) {}
 
+            // 4. Определяем лучшую модель.
+
+            try {
+
+                String best =
+                    WeatherAccuracy.bestModel(
+                        context);
+
+                String selected =
+                    WeatherAccuracy.selectedModel(
+                        context);
+
+                prefs.edit()
+
+                    .putString(
+                        "best_model", best)
+
+                    .putString(
+                        "active_model", selected)
+
+                    .putLong(
+                        "accuracy_updated",
+                        System.currentTimeMillis())
+
+                    .apply();
+
+            } catch (Exception ignored) {}
+
+            // 5. Обновляем виджет.
+
+            WeatherWidget.updateAll(context);
+
+            // 6. Повторная попытка
+            // при ошибке загрузки прогноза.
+
+            if (forecastError) {
+
+                if (getRunAttemptCount() >= 5)
                     return Result.failure();
-                }
 
                 return Result.retry();
             }
+
+            return Result.success();
         }
     }
 
@@ -103,11 +183,10 @@ public class WeatherWorker extends Worker {
 
                 WeatherWorker.class,
 
-                3, TimeUnit.HOURS,
+                3, TimeUnit.HOURS)
 
-                15, TimeUnit.MINUTES)
-
-            .setConstraints(constraints())
+            .setConstraints(
+                constraints())
 
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
@@ -123,12 +202,13 @@ public class WeatherWorker extends Worker {
 
                 PERIODIC,
 
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
 
                 request);
     }
 
-    public static void refreshNow(Context context) {
+    public static void refreshNow(
+        Context context) {
 
         Data input = new Data.Builder()
 
@@ -143,7 +223,8 @@ public class WeatherWorker extends Worker {
 
             .setInputData(input)
 
-            .setConstraints(constraints())
+            .setConstraints(
+                constraints())
 
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
