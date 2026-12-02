@@ -1,310 +1,477 @@
+
 package ua.kherson.weather;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import org.json.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-public class WeatherObservations {
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
 
-    private static final String STATION = "UKOH";
+public final class WeatherObservations {
 
-    private static final String API =
-        "https://aviationweather.gov/api/data/metar"
-        + "?ids=" + STATION
-        + "&format=json&hours=24";
+    private static final String PREFS =
+            "weather_observations";
 
-    private static final long HOUR = 3600000L;
+    private static final String METAR_URL =
+            "https://aviationweather.gov/api/data/metar"
+            + "?ids=UKOH&format=json&hours=24";
 
-    static SharedPreferences prefs(Context c) {
+    public static final double SENSOR_WARNING = 2.0;
 
-        return c.getSharedPreferences(
-            "weather_observations",
-            Context.MODE_PRIVATE);
+    private static final long FRESH_TIME =
+            2 * 3600000L;
+
+    private WeatherObservations() {
     }
 
-    public static int fetch(Context context) {
+    private static SharedPreferences prefs(Context context) {
 
-        int count = 0;
+        return context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE);
+    }
 
-        try {
+    public static boolean validTemperature(double value) {
 
-            java.net.HttpURLConnection conn =
-                (java.net.HttpURLConnection)
-                    new java.net.URL(API)
-                    .openConnection();
+        return !Double.isNaN(value)
+                && !Double.isInfinite(value)
+                && value >= -70
+                && value <= 65;
+    }
 
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
+    public static double sensorDifference(
+            double first, double second) {
 
-            conn.setRequestProperty(
-                "Accept", "application/json");
+        return Math.abs(first - second);
+    }
 
-            StringBuilder response =
-                new StringBuilder();
+    public static boolean hasSensorWarning(
+            double first, double second) {
 
-            try {
+        return validTemperature(first)
+                && validTemperature(second)
+                && sensorDifference(first, second)
+                > SENSOR_WARNING;
+    }
 
-                int code = conn.getResponseCode();
+    public static double averageTemperature(
+            double first, double second) {
 
-                if (code == 204) {
+        if (!validTemperature(first)
+                || !validTemperature(second)) {
 
-                    setStatus(context,
-                        "Нет свежих наблюдений UKOH");
-
-                    return 0;
-                }
-
-                if (code != 200) {
-
-                    setStatus(context,
-                        "Источник недоступен: HTTP "
-                        + code);
-
-                    return 0;
-                }
-
-                try (java.io.BufferedReader reader =
-                    new java.io.BufferedReader(
-                        new java.io.InputStreamReader(
-                            conn.getInputStream(),
-                            "UTF-8"))) {
-
-                    String line;
-
-                    while ((line =
-                        reader.readLine()) != null) {
-
-                        response.append(line);
-                    }
-                }
-
-            } finally {
-
-                conn.disconnect();
-            }
-
-            JSONArray records =
-                new JSONArray(response.toString());
-
-            long latest = 0;
-
-            double latestTemp = Double.NaN;
-
-            long now = System.currentTimeMillis();
-
-            for (int i = 0;
-                i < records.length(); i++) {
-
-                JSONObject item =
-                    records.getJSONObject(i);
-
-                String station =
-                    item.optString("icaoId");
-
-                if (!STATION.equals(station))
-                    continue;
-
-                double temperature =
-                    item.optDouble("temp");
-
-                long time =
-                    item.optLong("obsTime", 0);
-
-                if (time <= 0)
-                    continue;
-
-                if (time < 100000000000L)
-                    time *= 1000L;
-
-                if (!Double.isFinite(temperature)
-                    || temperature < -70
-                    || temperature > 65)
-                    continue;
-
-                if (time > now
-                    || now - time > 24L * HOUR)
-                    continue;
-
-                WeatherAccuracy.saveObservation(
-                    context,
-                    time,
-                    temperature,
-                    "METAR " + STATION);
-
-                count++;
-
-                if (time > latest) {
-
-                    latest = time;
-
-                    latestTemp = temperature;
-                }
-            }
-
-            if (count > 0) {
-
-                saveLatest(
-                    context,
-                    latest,
-                    latestTemp,
-                    "METAR " + STATION);
-
-                setStatus(context,
-                    "Получено наблюдений: " + count);
-
-            } else {
-
-                setStatus(context,
-                    "Нет свежих наблюдений Херсона");
-            }
-
-        } catch (Exception e) {
-
-            setStatus(context,
-                "Метеостанция недоступна");
+            return Double.NaN;
         }
 
-        return count;
+        return (first + second) / 2.0;
     }
 
-    public static boolean addManual(
-        Context context,
-        double temperature) {
-
-        return addManual(
-            context,
-            System.currentTimeMillis(),
-            temperature);
-    }
-
-    public static boolean addManual(
-        Context context,
-        long time,
-        double temperature) {
-
-        long now = System.currentTimeMillis();
-
-        if (!Double.isFinite(temperature)
-            || temperature < -70
-            || temperature > 65
-            || time > now
-            || time < now - 10L * 24L * HOUR)
-            return false;
-
-        WeatherAccuracy.saveObservation(
-            context,
-            time,
-            temperature,
-            "manual");
-
-        saveLatest(
-            context,
-            time,
-            temperature,
-            "Домашний термометр");
-
-        return true;
-    }
-
-    public static boolean addTwoSensors(
-        Context context,
-        double first,
-        double second) {
-
-        if (!Double.isFinite(first)
-            || !Double.isFinite(second)
-            || first < -70
-            || first > 65
-            || second < -70
-            || second > 65)
-            return false;
-
-        double average =
-            (first + second) / 2.0;
-
-        return addManual(context, average);
-    }
-
-    static synchronized void saveLatest(
-        Context context,
-        long time,
-        double temperature,
-        String source) {
-
-        SharedPreferences p = prefs(context);
-
-        long previous =
-            p.getLong("latest_time", 0);
-
-        if (time < previous)
-            return;
-
-        p.edit()
-            .putLong("latest_time", time)
-            .putString("latest_temperature",
-                Double.toString(temperature))
-            .putString("latest_source", source)
-            .apply();
-    }
-
-    static void setStatus(
-        Context context,
-        String status) {
+    private static void setStatus(
+            Context context, String status) {
 
         prefs(context).edit()
-            .putString("station_status", status)
-            .putLong("last_attempt",
-                System.currentTimeMillis())
-            .apply();
+                .putString("status", status)
+                .apply();
     }
 
     public static String status(Context context) {
 
         return prefs(context).getString(
-            "station_status",
-            "Ожидание наблюдений");
+                "status",
+                "Ожидаем фактические измерения");
+    }
+
+    private static synchronized void saveLatest(
+            Context context,
+            long time,
+            double temperature,
+            String source) {
+
+        if (!validTemperature(temperature)) {
+            return;
+        }
+
+        SharedPreferences preferences = prefs(context);
+
+        long previousTime =
+                preferences.getLong("latest_time", 0);
+
+        if (time < previousTime) {
+            return;
+        }
+
+        preferences.edit()
+                .putLong("latest_time", time)
+                .putFloat(
+                        "latest_temperature",
+                        (float) temperature)
+                .putString("latest_source", source)
+                .apply();
     }
 
     public static double latestTemperature(
-        Context context) {
+            Context context) {
 
-        try {
-
-            return Double.parseDouble(
-                prefs(context).getString(
-                    "latest_temperature", "NaN"));
-
-        } catch (Exception e) {
-
-            return Double.NaN;
-        }
+        return prefs(context).getFloat(
+                "latest_temperature", Float.NaN);
     }
 
-    public static long latestTime(
-        Context context) {
+    public static long latestTime(Context context) {
 
         return prefs(context).getLong(
-            "latest_time", 0);
+                "latest_time", 0);
     }
 
-    public static String latestSource(
-        Context context) {
+    public static String latestSource(Context context) {
 
         return prefs(context).getString(
-            "latest_source", "Нет данных");
+                "latest_source", "Нет данных");
     }
 
-    public static boolean isFresh(
-        Context context) {
+    public static boolean isFresh(Context context) {
 
         long time = latestTime(context);
 
-        long age =
-            System.currentTimeMillis() - time;
+        long age = System.currentTimeMillis() - time;
 
         return time > 0
-            && age >= 0
-            && age <= 2L * HOUR;
+                && age >= 0
+                && age <= FRESH_TIME
+                && validTemperature(
+                        latestTemperature(context));
+    }
+
+    public static synchronized void addManual(
+            Context context, double temperature) {
+
+        addManual(
+                context,
+                System.currentTimeMillis(),
+                temperature);
+    }
+
+    public static synchronized void addManual(
+            Context context,
+            long time,
+            double temperature) {
+
+        long now = System.currentTimeMillis();
+
+        if (!validTemperature(temperature)
+                || time <= 0
+                || time > now
+                || time < now - WeatherAccuracy.WINDOW) {
+
+            return;
+        }
+
+        WeatherAccuracy.saveObservation(
+                context,
+                time,
+                temperature,
+                "manual");
+
+        saveLatest(
+                context,
+                time,
+                temperature,
+                "Домашний термометр");
+
+        prefs(context).edit()
+                .putFloat(
+                        "sensor_1",
+                        (float) temperature)
+                .remove("sensor_2")
+                .putInt("sensor_count", 1)
+                .putLong("manual_time", time)
+                .putFloat(
+                        "manual_temperature",
+                        (float) temperature)
+                .putBoolean("sensor_warning", false)
+                .apply();
+    }
+
+    public static synchronized void addTwoSensors(
+            Context context,
+            double first,
+            double second) {
+
+        addTwoSensors(
+                context,
+                System.currentTimeMillis(),
+                first,
+                second);
+    }
+
+    public static synchronized void addTwoSensors(
+            Context context,
+            long time,
+            double first,
+            double second) {
+
+        long now = System.currentTimeMillis();
+
+        double average =
+                averageTemperature(first, second);
+
+        if (!validTemperature(average)
+                || time <= 0
+                || time > now
+                || time < now - WeatherAccuracy.WINDOW) {
+
+            return;
+        }
+
+        boolean warning =
+                hasSensorWarning(first, second);
+
+        WeatherAccuracy.saveObservation(
+                context,
+                time,
+                average,
+                "manual");
+
+        saveLatest(
+                context,
+                time,
+                average,
+                "Среднее двух термометров");
+
+        prefs(context).edit()
+                .putFloat("sensor_1", (float) first)
+                .putFloat("sensor_2", (float) second)
+                .putInt("sensor_count", 2)
+                .putLong("manual_time", time)
+                .putFloat(
+                        "manual_temperature",
+                        (float) average)
+                .putBoolean("sensor_warning", warning)
+                .apply();
+    }
+
+    public static int sensorCount(Context context) {
+
+        return prefs(context).getInt(
+                "sensor_count", 0);
+    }
+
+    public static double firstSensor(Context context) {
+
+        return prefs(context).getFloat(
+                "sensor_1", Float.NaN);
+    }
+
+    public static double secondSensor(Context context) {
+
+        return prefs(context).getFloat(
+                "sensor_2", Float.NaN);
+    }
+
+    public static double manualTemperature(
+            Context context) {
+
+        return prefs(context).getFloat(
+                "manual_temperature", Float.NaN);
+    }
+
+    public static long manualTime(Context context) {
+
+        return prefs(context).getLong(
+                "manual_time", 0);
+    }
+
+    public static boolean sensorWarning(
+            Context context) {
+
+        return prefs(context).getBoolean(
+                "sensor_warning", false);
+    }
+
+    public static String manualSummary(Context context) {
+
+        int count = sensorCount(context);
+
+        if (count == 0) {
+            return "Ручные измерения отсутствуют";
+        }
+
+        if (count == 1) {
+
+            return String.format(
+                    Locale.US,
+                    "Термометр №1: %+.1f°C",
+                    firstSensor(context));
+        }
+
+        return String.format(
+                Locale.US,
+                "Термометр №1: %+.1f°C\n"
+                        + "Термометр №2: %+.1f°C\n"
+                        + "Среднее: %+.1f°C\n"
+                        + "Разница: %.1f°C",
+                firstSensor(context),
+                secondSensor(context),
+                manualTemperature(context),
+                sensorDifference(
+                        firstSensor(context),
+                        secondSensor(context)));
+    }
+
+    public static int fetch(Context context) {
+
+        HttpURLConnection connection = null;
+
+        try {
+
+            connection = (HttpURLConnection)
+                    new URL(METAR_URL).openConnection();
+
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+
+            connection.setRequestProperty(
+                    "Accept", "application/json");
+
+            int code = connection.getResponseCode();
+
+            if (code == 204) {
+
+                setStatus(
+                        context,
+                        "Метеостанция UKOH: нет наблюдений");
+
+                return 0;
+            }
+
+            if (code != 200) {
+
+                setStatus(
+                        context,
+                        "Метеостанция UKOH: HTTP " + code);
+
+                return 0;
+            }
+
+            StringBuilder response =
+                    new StringBuilder();
+
+            try (BufferedReader reader =
+                         new BufferedReader(
+                                 new InputStreamReader(
+                                         connection.getInputStream(),
+                                         "UTF-8"))) {
+
+                String line;
+
+                while ((line = reader.readLine()) != null) {
+
+                    response.append(line);
+                }
+            }
+
+            if (response.length() == 0) {
+
+                setStatus(
+                        context,
+                        "Метеостанция UKOH: нет данных");
+
+                return 0;
+            }
+
+            JSONArray records =
+                    new JSONArray(response.toString());
+
+            int count = 0;
+
+            long now = System.currentTimeMillis();
+
+            for (int i = 0; i < records.length(); i++) {
+
+                JSONObject record =
+                        records.optJSONObject(i);
+
+                if (record == null) {
+                    continue;
+                }
+
+                String station =
+                        record.optString("icaoId", "");
+
+                if (!"UKOH".equalsIgnoreCase(station)) {
+                    continue;
+                }
+
+                double temperature =
+                        record.optDouble(
+                                "temp", Double.NaN);
+
+                long time =
+                        record.optLong("obsTime", 0);
+
+                if (time > 0
+                        && time < 100000000000L) {
+
+                    time *= 1000L;
+                }
+
+                if (!validTemperature(temperature)
+                        || time <= 0
+                        || time > now
+                        || time < now - 24 * 3600000L) {
+
+                    continue;
+                }
+
+                WeatherAccuracy.saveObservation(
+                        context,
+                        time,
+                        temperature,
+                        "METAR UKOH");
+
+                saveLatest(
+                        context,
+                        time,
+                        temperature,
+                        "Метеостанция UKOH");
+
+                count++;
+            }
+
+            if (count > 0) {
+
+                setStatus(
+                        context,
+                        "UKOH: получено наблюдений — "
+                                + count);
+
+            } else {
+
+                setStatus(
+                        context,
+                        "UKOH: актуальные наблюдения отсутствуют");
+            }
+
+            return count;
+
+        } catch (Exception e) {
+
+            setStatus(
+                    context,
+                    "Метеостанция UKOH недоступна");
+
+            return 0;
+
+        } finally {
+
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
     }
 }
