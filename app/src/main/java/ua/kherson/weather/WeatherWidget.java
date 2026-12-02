@@ -1,33 +1,57 @@
+
 package ua.kherson.weather;
 
-import android.app.*;
-import android.appwidget.*;
-import android.content.*;
-import android.widget.RemoteViews;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
+import java.util.Locale;
+
 public class WeatherWidget extends AppWidgetProvider {
 
-    private static final String REFRESH =
-        "ua.kherson.weather.REFRESH_WIDGET";
+    private static final String ACTION_REFRESH =
+        "ua.kherson.weather.WIDGET_REFRESH";
+
+    private static final long STALE_TIME =
+        6 * 3600000L;
+
+    @Override
+    public void onEnabled(Context context) {
+
+        super.onEnabled(context);
+
+        WeatherWorker.schedule(context);
+
+        WeatherWorker.refreshNow(context);
+    }
 
     @Override
     public void onUpdate(
         Context context,
         AppWidgetManager manager,
-        int[] ids) {
+        int[] widgetIds) {
 
         WeatherWorker.schedule(context);
 
-        updateAll(context);
+        for (int id : widgetIds) {
 
-        long updated = MainActivity.cache(context)
-            .getLong("updated", 0);
+            updateWidget(context, manager, id);
+        }
+
+        SharedPreferences prefs =
+            MainActivity.cache(context);
 
         if (System.currentTimeMillis()
-            - updated >= 10800000L) {
+            - prefs.getLong("updated", 0)
+            >= MainActivity.INTERVAL) {
 
             WeatherWorker.refreshNow(context);
         }
@@ -35,33 +59,27 @@ public class WeatherWidget extends AppWidgetProvider {
 
     @Override
     public void onReceive(
-        Context context,
-        Intent intent) {
+        Context context, Intent intent) {
 
         super.onReceive(context, intent);
 
-        if (REFRESH.equals(intent.getAction())) {
+        if (ACTION_REFRESH.equals(intent.getAction())) {
 
             AppWidgetManager manager =
                 AppWidgetManager.getInstance(context);
 
             int[] ids = manager.getAppWidgetIds(
-
                 new ComponentName(
                     context, WeatherWidget.class));
 
             for (int id : ids) {
 
                 RemoteViews views = new RemoteViews(
-
                     context.getPackageName(),
-
                     R.layout.weather_widget);
 
                 views.setTextViewText(
-
                     R.id.widget_updated,
-
                     "Обновление...");
 
                 manager.partiallyUpdateAppWidget(
@@ -72,18 +90,35 @@ public class WeatherWidget extends AppWidgetProvider {
         }
     }
 
-    static void updateAll(Context context) {
+    public static void updateAll(Context context) {
 
         AppWidgetManager manager =
             AppWidgetManager.getInstance(context);
 
-        int[] ids = manager.getAppWidgetIds(
-
+        ComponentName component =
             new ComponentName(
-                context, WeatherWidget.class));
+                context, WeatherWidget.class);
+
+        int[] ids =
+            manager.getAppWidgetIds(component);
+
+        for (int id : ids) {
+
+            updateWidget(context, manager, id);
+        }
+    }
+
+    private static void updateWidget(
+        Context context,
+        AppWidgetManager manager,
+        int widgetId) {
 
         SharedPreferences prefs =
             MainActivity.cache(context);
+
+        RemoteViews views = new RemoteViews(
+            context.getPackageName(),
+            R.layout.weather_widget);
 
         int opacity = prefs.getInt(
             "widget_opacity", 90);
@@ -91,227 +126,272 @@ public class WeatherWidget extends AppWidgetProvider {
         opacity = Math.max(
             0, Math.min(100, opacity));
 
+        int alpha = Math.round(
+            opacity * 255f / 100f);
+
         int background = Color.argb(
+            alpha, 16, 25, 35);
 
-            Math.round(opacity * 255 / 100f),
+        views.setInt(
+            R.id.widget_root,
+            "setBackgroundColor",
+            background);
 
-            16, 25, 35);
+        Intent open = new Intent(
+            context, MainActivity.class);
 
-        for (int id : ids) {
+        open.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK
+            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
-            RemoteViews views = new RemoteViews(
+        PendingIntent openPending =
+            PendingIntent.getActivity(
+                context,
+                widgetId,
+                open,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                | PendingIntent.FLAG_IMMUTABLE);
 
-                context.getPackageName(),
+        views.setOnClickPendingIntent(
+            R.id.widget_root, openPending);
 
-                R.layout.weather_widget);
+        Intent refresh = new Intent(
+            context, WeatherWidget.class);
 
-            views.setInt(
+        refresh.setAction(ACTION_REFRESH);
 
-                R.id.widget_root,
+        PendingIntent refreshPending =
+            PendingIntent.getBroadcast(
+                context,
+                widgetId,
+                refresh,
+                PendingIntent.FLAG_UPDATE_CURRENT
+                | PendingIntent.FLAG_IMMUTABLE);
 
-                "setBackgroundColor",
+        views.setOnClickPendingIntent(
+            R.id.widget_refresh, refreshPending);
 
-                background);
+        String raw =
+            prefs.getString("data", "");
 
-            // Открытие приложения.
+        if (raw.isEmpty()) {
 
-            Intent openIntent = new Intent(
+            views.setTextViewText(
+                R.id.widget_temp, "Херсон —°");
 
-                context, MainActivity.class);
+            views.setTextViewText(
+                R.id.widget_feels,
+                "Ожидание прогноза");
 
-            PendingIntent openPending =
-                PendingIntent.getActivity(
+            views.setTextViewText(
+                R.id.widget_wind, "Ветер —");
 
-                    context,
+            views.setTextViewText(
+                R.id.widget_pressure, "Давление —");
 
-                    0,
+            views.setTextViewText(
+                R.id.widget_updated,
+                "Нажмите ↻");
 
-                    openIntent,
+            manager.updateAppWidget(
+                widgetId, views);
 
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                    | PendingIntent.FLAG_IMMUTABLE);
+            return;
+        }
 
-            views.setOnClickPendingIntent(
+        try {
 
-                R.id.widget_root,
+            JSONObject data =
+                new JSONObject(raw);
 
-                openPending);
+            JSONObject current =
+                data.getJSONObject("current");
 
-            // Ручное обновление виджета.
+            String source = prefs.getString(
+                "display_source",
+                "Open-Meteo Auto");
 
-            Intent refreshIntent = new Intent(
+            double temperature =
+                current.optDouble(
+                    "temperature_2m");
 
-                context, WeatherWidget.class);
+            double feels =
+                current.optDouble(
+                    "apparent_temperature");
 
-            refreshIntent.setAction(REFRESH);
+            double wind =
+                current.optDouble(
+                    "wind_speed_10m");
 
-            PendingIntent refreshPending =
-                PendingIntent.getBroadcast(
+            double direction =
+                current.optDouble(
+                    "wind_direction_10m");
 
-                    context,
+            double pressure =
+                current.optDouble(
+                    "surface_pressure");
 
-                    1,
+            double correction =
+                data.optDouble(
+                    "applied_correction", 0);
 
-                    refreshIntent,
-
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                    | PendingIntent.FLAG_IMMUTABLE);
-
-            views.setOnClickPendingIntent(
-
-                R.id.widget_refresh,
-
-                refreshPending);
-
-            try {
-
-                String raw = prefs.getString(
-                    "data", "");
-
-                JSONObject c = new JSONObject(raw)
-                    .getJSONObject("current");
-
-                int code = c.optInt(
+            int code =
+                current.optInt(
                     "weather_code", -1);
 
-                boolean day =
-                    c.optInt("is_day", 1) == 1;
+            boolean day =
+                current.optInt("is_day", 1) == 1;
 
-                double forecast =
-                    c.optDouble("temperature_2m");
+            String weatherIcon =
+                MainActivity.icon(code, day);
 
-                String source = prefs.getString(
+            views.setTextViewText(
+                R.id.widget_temp,
 
-                    "display_source",
+                weatherIcon + " "
+                + MainActivity.temp(temperature));
 
-                    "Open-Meteo Auto");
+            views.setTextColor(
+                R.id.widget_temp,
+                Color.WHITE);
 
-                // Основная температура прогноза.
+            if (WeatherObservations.isFresh(context)) {
+
+                double actual =
+                    WeatherObservations
+                        .latestTemperature(context);
 
                 views.setTextViewText(
+                    R.id.widget_feels,
 
-                    R.id.widget_temp,
+                    "Факт: "
+                    + MainActivity.precise(actual));
 
-                    MainActivity.icon(code, day)
+                views.setTextColor(
+                    R.id.widget_feels,
+                    0xff75e0a5);
 
-                    + " "
+            } else {
 
-                    + MainActivity.temp(forecast));
+                views.setTextViewText(
+                    R.id.widget_feels,
 
-                // Фактическая температура,
-                // если измерение не устарело.
+                    "Ощущается: "
+                    + MainActivity.temp(feels));
 
-                if (WeatherObservations
-                    .isFresh(context)) {
+                views.setTextColor(
+                    R.id.widget_feels,
+                    0xffaabed0);
+            }
 
-                    double actual =
-                        WeatherObservations
-                            .latestTemperature(context);
+            views.setTextViewText(
+                R.id.widget_wind,
 
-                    views.setTextViewText(
+                "Ветер: "
+                + MainActivity.dir(direction)
+                + " "
+                + MainActivity.num(wind)
+                + " м/с");
 
-                        R.id.widget_feels,
+            String pressureText;
 
-                        "Факт: "
+            if (Double.isFinite(pressure)) {
 
-                        + MainActivity.precise(actual));
+                pressureText =
+                    "Давление: "
+                    + MainActivity.integer(pressure)
+                    + " гПа";
+
+            } else {
+
+                double seaPressure =
+                    current.optDouble("pressure_msl");
+
+                if (Double.isFinite(seaPressure)) {
+
+                    pressureText =
+                        "Ур. моря: "
+                        + MainActivity.integer(
+                            seaPressure)
+                        + " гПа";
 
                 } else {
 
-                    views.setTextViewText(
-
-                        R.id.widget_feels,
-
-                        "Ощущается "
-
-                        + MainActivity.temp(
-
-                            c.optDouble(
-                                "apparent_temperature")));
+                    pressureText = "Давление: —";
                 }
-
-                // Ветер.
-
-                views.setTextViewText(
-
-                    R.id.widget_wind,
-
-                    "Ветер "
-
-                    + MainActivity.dir(
-
-                        c.optDouble(
-                            "wind_direction_10m"))
-
-                    + " "
-
-                    + MainActivity.num(
-
-                        c.optDouble(
-                            "wind_speed_10m"))
-
-                    + " м/с");
-
-                // Атмосферное давление.
-
-                views.setTextViewText(
-
-                    R.id.widget_pressure,
-
-                    MainActivity.integer(
-
-                        c.optDouble(
-                            "surface_pressure"))
-
-                    + " гПа");
-
-                // Источник и время обновления.
-
-                long updated = prefs.getLong(
-                    "updated", 0);
-
-                if ("Open-Meteo Auto".equals(source))
-                    source = "Auto";
-
-                String label = source
-
-                    + " · "
-
-                    + MainActivity.date(
-                        updated, "dd.MM HH:mm");
-
-                if (System.currentTimeMillis()
-                    - updated > 21600000L) {
-
-                    label = "⚠ " + label;
-                }
-
-                views.setTextViewText(
-
-                    R.id.widget_updated,
-
-                    label);
-
-            } catch (Exception e) {
-
-                views.setTextViewText(
-                    R.id.widget_temp, "—°");
-
-                views.setTextViewText(
-                    R.id.widget_feels, "Нет данных");
-
-                views.setTextViewText(
-                    R.id.widget_wind, "Ветер —");
-
-                views.setTextViewText(
-                    R.id.widget_pressure, "— гПа");
-
-                views.setTextViewText(
-                    R.id.widget_updated,
-                    "Ожидание прогноза");
             }
 
-            manager.updateAppWidget(id, views);
+            views.setTextViewText(
+                R.id.widget_pressure,
+                pressureText);
+
+            long updated =
+                prefs.getLong("updated", 0);
+
+            boolean stale =
+                updated <= 0
+                || System.currentTimeMillis()
+                    - updated > STALE_TIME;
+
+            String correctionText = "";
+
+            if (Double.isFinite(correction)
+                && Math.abs(correction) > 0.001) {
+
+                correctionText = String.format(
+                    Locale.ROOT,
+                    " (%+.1f°)",
+                    correction);
+            }
+
+            String updateText =
+                source + correctionText;
+
+            if (updated > 0) {
+
+                updateText +=
+                    " · "
+                    + MainActivity.date(
+                        updated, "HH:mm");
+            }
+
+            if (stale) {
+
+                updateText = "⚠ " + updateText;
+            }
+
+            views.setTextViewText(
+                R.id.widget_updated,
+                updateText);
+
+            views.setTextColor(
+                R.id.widget_updated,
+
+                stale
+                    ? 0xffffb454
+                    : 0xffaabed0);
+
+        } catch (Exception e) {
+
+            views.setTextViewText(
+                R.id.widget_temp, "—°");
+
+            views.setTextViewText(
+                R.id.widget_feels,
+                "Нет данных");
+
+            views.setTextViewText(
+                R.id.widget_wind, "Ветер —");
+
+            views.setTextViewText(
+                R.id.widget_pressure, "Давление —");
+
+            views.setTextViewText(
+                R.id.widget_updated,
+                "Ошибка обновления");
         }
+
+        manager.updateAppWidget(
+            widgetId, views);
     }
 }
