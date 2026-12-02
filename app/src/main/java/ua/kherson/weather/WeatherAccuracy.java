@@ -1,251 +1,277 @@
+
 package ua.kherson.weather;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import org.json.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.TimeZone;
 
-public class WeatherAccuracy {
+public final class WeatherAccuracy {
 
-    static final long HOUR = 3600000L;
-    static final long DAY = 24L * HOUR;
-    static final long WINDOW = 10L * DAY;
+    private static final String PREFS = "weather_accuracy";
 
-    static final String[] NAMES = {
-        "ECMWF", "ICON", "GFS", "GEM", "UKMO"
+    public static final long HOUR = 3600000L;
+    public static final long DAY = 24 * HOUR;
+    public static final long WINDOW = 10 * DAY;
+
+    public static final String[] NAMES = {
+            "ECMWF",
+            "ICON",
+            "GFS",
+            "GEM",
+            "UKMO",
+            "OpenWeather"
     };
 
-    static SharedPreferences prefs(Context c) {
-
-        return c.getSharedPreferences(
-            "weather_accuracy",
-            Context.MODE_PRIVATE);
+    private WeatherAccuracy() {
     }
 
-    static JSONObject read(Context c, String key) {
+    public static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(
+                PREFS, Context.MODE_PRIVATE);
+    }
 
+    public static JSONObject read(Context context, String key) {
         try {
-
             return new JSONObject(
-                prefs(c).getString(key, "{}"));
-
+                    prefs(context).getString(key, "{}"));
         } catch (Exception e) {
-
             return new JSONObject();
         }
     }
 
-    static long hour(long time) {
-
+    public static long hour(long time) {
         return time / HOUR * HOUR;
     }
 
-    static long parseTime(String time)
-        throws Exception {
+    public static long parseTime(String value) {
+        try {
+            SimpleDateFormat format = new SimpleDateFormat(
+                    "yyyy-MM-dd'T'HH:mm", Locale.US);
 
-        SimpleDateFormat f =
-            new SimpleDateFormat(
-                "yyyy-MM-dd'T'HH:mm",
-                Locale.ROOT);
+            format.setTimeZone(
+                    TimeZone.getTimeZone("Europe/Kyiv"));
 
-        f.setTimeZone(
-            TimeZone.getTimeZone("Europe/Kyiv"));
+            format.setLenient(false);
 
-        f.setLenient(false);
+            return format.parse(value).getTime();
 
-        return f.parse(time).getTime();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static boolean valid(double value) {
+        return !Double.isNaN(value)
+                && !Double.isInfinite(value)
+                && value >= -70
+                && value <= 65;
+    }
+
+    private static boolean known(String name) {
+        for (String item : NAMES) {
+            if (item.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void prune(JSONObject object, long limit) {
+
+        Iterator<String> iterator = object.keys();
+
+        while (iterator.hasNext()) {
+            String key = iterator.next();
+
+            try {
+                if (Long.parseLong(key) < limit) {
+                    iterator.remove();
+                }
+            } catch (Exception e) {
+                iterator.remove();
+            }
+        }
     }
 
     public static synchronized void saveForecasts(
-        Context c, JSONArray models) {
+            Context context, JSONArray models) {
 
-        JSONObject forecasts =
-            read(c, "forecasts");
+        JSONObject forecasts = read(context, "forecasts");
 
         long now = System.currentTimeMillis();
 
-        for (int i = 0; i < models.length(); i++) {
+        for (int m = 0; m < models.length(); m++) {
 
             try {
+                JSONObject model = models.getJSONObject(m);
 
-                JSONObject model =
-                    models.getJSONObject(i);
-
-                if (model.optBoolean("error"))
+                if (model.optBoolean("error")
+                        || model.optBoolean("disabled")) {
                     continue;
-
-                String name =
-                    model.getString("name");
-
-                JSONObject hourly = model
-                    .getJSONObject("data")
-                    .getJSONObject("hourly");
-
-                JSONArray times =
-                    hourly.getJSONArray("time");
-
-                JSONArray temperatures =
-                    hourly.getJSONArray(
-                        "temperature_2m");
-
-                for (int j = 0;
-                    j < times.length(); j++) {
-
-                    long target = hour(parseTime(
-                        times.getString(j)));
-
-                    long lead = target - now;
-
-                    if (lead < 24L * HOUR
-                        || lead > 27L * HOUR)
-                        continue;
-
-                    double value =
-                        temperatures.optDouble(j);
-
-                    if (!Double.isFinite(value))
-                        continue;
-
-                    String key =
-                        String.valueOf(target);
-
-                    JSONObject record =
-                        forecasts.optJSONObject(key);
-
-                    if (record == null) {
-
-                        record = new JSONObject();
-
-                        forecasts.put(key, record);
-                    }
-
-                    JSONObject previous =
-                        record.optJSONObject(name);
-
-                    if (previous != null) {
-
-                        long oldLead = previous
-                            .optLong("lead");
-
-                        if (oldLead <= lead)
-                            continue;
-                    }
-
-                    JSONObject item =
-                        new JSONObject();
-
-                    item.put("temperature", value);
-                    item.put("issued", now);
-                    item.put("lead", lead);
-
-                    record.put(name, item);
                 }
 
-            } catch (Exception ignored) {}
+                String name = model.optString("name");
+
+                if (!known(name)) {
+                    continue;
+                }
+
+                JSONObject data = model.getJSONObject("data");
+                JSONObject hourly = data.getJSONObject("hourly");
+
+                JSONArray times = hourly.getJSONArray("time");
+                JSONArray temperatures =
+                        hourly.getJSONArray("temperature_2m");
+
+                long issued = model.optLong("updated", now);
+
+                if (issued <= 0 || issued > now) {
+                    continue;
+                }
+
+                int length = Math.min(
+                        times.length(), temperatures.length());
+
+                for (int i = 0; i < length; i++) {
+
+                    long target = parseTime(times.optString(i));
+
+                    if (target <= 0) {
+                        continue;
+                    }
+
+                    target = hour(target);
+
+                    long lead = target - issued;
+
+                    if (lead < 24 * HOUR
+                            || lead > 27 * HOUR) {
+                        continue;
+                    }
+
+                    double temperature = temperatures.optDouble(
+                            i, Double.NaN);
+
+                    if (!valid(temperature)) {
+                        continue;
+                    }
+
+                    String key = String.valueOf(target);
+
+                    JSONObject row = forecasts.optJSONObject(key);
+
+                    if (row == null) {
+                        row = new JSONObject();
+                    }
+
+                    JSONObject old = row.optJSONObject(name);
+
+                    if (old != null
+                            && old.optLong("lead", Long.MAX_VALUE)
+                            <= lead) {
+                        continue;
+                    }
+
+                    JSONObject record = new JSONObject();
+
+                    record.put("temperature", temperature);
+                    record.put("issued", issued);
+                    record.put("lead", lead);
+
+                    row.put(name, record);
+                    forecasts.put(key, row);
+                }
+
+            } catch (Exception ignored) {
+            }
         }
 
-        clean(forecasts, now - WINDOW - DAY);
+        prune(forecasts, now - 11 * DAY);
 
-        prefs(c).edit()
-            .putString(
-                "forecasts", forecasts.toString())
-            .apply();
+        prefs(context).edit()
+                .putString("forecasts", forecasts.toString())
+                .apply();
     }
 
     public static synchronized void saveObservation(
-        Context c, long time,
-        double temperature, String source) {
+            Context context,
+            long time,
+            double temperature,
+            String source) {
 
-        if (!Double.isFinite(temperature)
-            || temperature < -70
-            || temperature > 65
-            || time > System.currentTimeMillis())
+        long now = System.currentTimeMillis();
+
+        if (!valid(temperature)
+                || time <= 0
+                || time > now
+                || time < now - WINDOW) {
             return;
+        }
 
-        try {
+        JSONObject observations =
+                read(context, "observations");
 
-            JSONObject observations =
-                read(c, "observations");
+        long target = hour(time + HOUR / 2);
 
-            long target = hour(time + HOUR / 2);
+        String key = String.valueOf(target);
 
-            String key = String.valueOf(target);
+        JSONObject old = observations.optJSONObject(key);
 
-            JSONObject previous =
-                observations.optJSONObject(key);
+        boolean manual = "manual".equals(source);
 
-            boolean manual =
-                "manual".equals(source);
+        if (old != null) {
 
-            if (previous != null
-                && "manual".equals(
-                    previous.optString("source"))
-                && !manual)
+            boolean oldManual =
+                    "manual".equals(old.optString("source"));
+
+            if (oldManual && !manual) {
                 return;
-
-            if (previous != null
-                && manual == "manual".equals(
-                    previous.optString("source"))) {
-
-                long oldDistance = Math.abs(
-                    previous.optLong("time")
-                    - target);
-
-                long newDistance =
-                    Math.abs(time - target);
-
-                if (oldDistance < newDistance)
-                    return;
             }
 
-            JSONObject item = new JSONObject();
+            if (oldManual == manual) {
 
-            item.put("temperature", temperature);
-            item.put("time", time);
-            item.put("source", source);
+                long oldDistance = Math.abs(
+                        old.optLong("time") - target);
 
-            observations.put(key, item);
+                long newDistance = Math.abs(time - target);
 
-            clean(observations,
-                System.currentTimeMillis()
-                - WINDOW - DAY);
-
-            prefs(c).edit()
-                .putString("observations",
-                    observations.toString())
-                .apply();
-
-        } catch (Exception ignored) {}
-    }
-
-    static void clean(
-        JSONObject data, long cutoff) {
-
-        Iterator<String> keys = data.keys();
-
-        ArrayList<String> remove =
-            new ArrayList<>();
-
-        while (keys.hasNext()) {
-
-            String key = keys.next();
-
-            try {
-
-                if (Long.parseLong(key) < cutoff)
-                    remove.add(key);
-
-            } catch (Exception e) {
-
-                remove.add(key);
+                if (oldDistance < newDistance) {
+                    return;
+                }
             }
         }
 
-        for (String key : remove)
-            data.remove(key);
+        try {
+            JSONObject record = new JSONObject();
+
+            record.put("temperature", temperature);
+            record.put("time", time);
+            record.put("source", source);
+
+            observations.put(key, record);
+
+            prune(observations, now - 11 * DAY);
+
+            prefs(context).edit()
+                    .putString(
+                            "observations",
+                            observations.toString())
+                    .apply();
+
+        } catch (Exception ignored) {
+        }
     }
 
     public static class Score {
@@ -253,276 +279,410 @@ public class WeatherAccuracy {
         public String name;
 
         public int count;
-
-        public double mae;
-
-        public double rmse;
-
-        public double bias;
-
         public int days;
 
-        Score(String name) {
+        public double mae;
+        public double rmse;
+        public double bias;
 
+        public boolean reliable;
+
+        public Score(String name) {
             this.name = name;
         }
     }
 
-    public static ArrayList<Score> ranking(
-        Context c) {
+    private static ArrayList<String> activeModels(
+            Context context) {
 
-        JSONObject forecasts =
-            read(c, "forecasts");
+        ArrayList<String> result = new ArrayList<>();
 
-        JSONObject observations =
-            read(c, "observations");
+        for (String name : NAMES) {
 
-        ArrayList<Score> result =
-            new ArrayList<>();
+            if ("OpenWeather".equals(name)
+                    && !OpenWeather.isEnabled(context)) {
+                continue;
+            }
+
+            result.add(name);
+        }
+
+        return result;
+    }
+
+    private static ArrayList<Long> commonTimes(
+            JSONObject forecasts,
+            JSONObject observations,
+            ArrayList<String> models) {
+
+        ArrayList<Long> result = new ArrayList<>();
 
         long now = System.currentTimeMillis();
+        long limit = now - WINDOW;
 
-        ArrayList<String> common =
-            new ArrayList<>();
+        Iterator<String> iterator = observations.keys();
 
-        Iterator<String> keys =
-            observations.keys();
+        while (iterator.hasNext()) {
 
-        while (keys.hasNext()) {
-
-            String key = keys.next();
+            String key = iterator.next();
 
             try {
-
                 long time = Long.parseLong(key);
 
-                if (time < now - WINDOW
-                    || time > now)
+                if (time < limit || time > now) {
                     continue;
+                }
 
-                JSONObject record =
-                    forecasts.optJSONObject(key);
+                JSONObject actual =
+                        observations.optJSONObject(key);
 
-                JSONObject observation =
-                    observations.optJSONObject(key);
+                JSONObject predicted =
+                        forecasts.optJSONObject(key);
 
-                if (record == null
-                    || observation == null)
+                if (actual == null || predicted == null) {
                     continue;
+                }
 
-                if (!Double.isFinite(
-                    observation.optDouble(
-                        "temperature")))
+                if (!valid(actual.optDouble(
+                        "temperature", Double.NaN))) {
                     continue;
+                }
 
                 boolean complete = true;
 
-                for (String name : NAMES) {
+                for (String name : models) {
 
-                    JSONObject item =
-                        record.optJSONObject(name);
+                    JSONObject record =
+                            predicted.optJSONObject(name);
 
-                    if (item == null
-                        || !Double.isFinite(
-                            item.optDouble(
-                                "temperature"))) {
+                    if (record == null
+                            || !valid(record.optDouble(
+                            "temperature", Double.NaN))) {
 
                         complete = false;
                         break;
                     }
                 }
 
-                if (complete)
-                    common.add(key);
+                if (complete) {
+                    result.add(time);
+                }
 
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
 
-        for (String name : NAMES) {
-
-            Score score = new Score(name);
-
-            double absolute = 0;
-            double squared = 0;
-            double signed = 0;
-
-            HashSet<String> days =
-                new HashSet<>();
-
-            for (String key : common) {
-
-                try {
-
-                    double actual = observations
-                        .getJSONObject(key)
-                        .getDouble("temperature");
-
-                    double predicted = forecasts
-                        .getJSONObject(key)
-                        .getJSONObject(name)
-                        .getDouble("temperature");
-
-                    double error =
-                        predicted - actual;
-
-                    absolute += Math.abs(error);
-                    squared += error * error;
-                    signed += error;
-
-                    score.count++;
-
-                    days.add(MainActivity.date(
-                        Long.parseLong(key),
-                        "yyyy-MM-dd"));
-
-                } catch (Exception ignored) {}
-            }
-
-            score.days = days.size();
-
-            if (score.count > 0) {
-
-                score.mae =
-                    absolute / score.count;
-
-                score.rmse = Math.sqrt(
-                    squared / score.count);
-
-                score.bias =
-                    signed / score.count;
-
-            } else {
-
-                score.mae = Double.NaN;
-                score.rmse = Double.NaN;
-                score.bias = Double.NaN;
-            }
-
-            result.add(score);
-        }
-
-        Collections.sort(result, (a, b) -> {
-
-            if (a.count == 0 && b.count == 0)
-                return 0;
-
-            if (a.count == 0) return 1;
-            if (b.count == 0) return -1;
-
-            return Double.compare(a.mae, b.mae);
-        });
+        Collections.sort(result);
 
         return result;
     }
 
-    public static String bestModel(Context c) {
+    private static Score calculate(
+            String name,
+            ArrayList<Long> times,
+            JSONObject forecasts,
+            JSONObject observations) {
 
-        ArrayList<Score> scores = ranking(c);
+        Score score = new Score(name);
 
-        if (scores.isEmpty())
-            return "auto";
+        double absolute = 0;
+        double squared = 0;
+        double signed = 0;
 
-        Score best = scores.get(0);
+        HashSet<String> days = new HashSet<>();
 
-        if (best.count < 24
-            || best.days < 3
-            || !Double.isFinite(best.mae))
-            return "auto";
+        SimpleDateFormat format =
+                new SimpleDateFormat("yyyy-MM-dd", Locale.US);
 
-        return best.name;
-    }
-
-    public static void setSelectedModel(
-        Context c, String model) {
-
-        prefs(c).edit()
-            .putString("selected_model", model)
-            .apply();
-    }
-
-    public static String selectedModel(
-        Context c) {
-
-        String selected = prefs(c)
-            .getString("selected_model", "auto");
-
-        if ("auto".equals(selected))
-            return bestModel(c);
-
-        return selected;
-    }
-
-    public static JSONArray chartData(Context c) {
-
-        JSONObject forecasts =
-            read(c, "forecasts");
-
-        JSONObject observations =
-            read(c, "observations");
-
-        JSONArray result = new JSONArray();
-
-        long cutoff =
-            System.currentTimeMillis() - WINDOW;
-
-        TreeSet<Long> times =
-            new TreeSet<>();
-
-        Iterator<String> keys =
-            observations.keys();
-
-        while (keys.hasNext()) {
-
-            try {
-
-                long time =
-                    Long.parseLong(keys.next());
-
-                if (time >= cutoff)
-                    times.add(time);
-
-            } catch (Exception ignored) {}
-        }
+        format.setTimeZone(
+                TimeZone.getTimeZone("Europe/Kyiv"));
 
         for (long time : times) {
 
+            String key = String.valueOf(time);
+
             try {
+                double actual = observations
+                        .getJSONObject(key)
+                        .getDouble("temperature");
 
-                String key = String.valueOf(time);
+                double predicted = forecasts
+                        .getJSONObject(key)
+                        .getJSONObject(name)
+                        .getDouble("temperature");
 
-                JSONObject observation =
-                    observations.getJSONObject(key);
+                if (!valid(actual) || !valid(predicted)) {
+                    continue;
+                }
+
+                double error = predicted - actual;
+
+                absolute += Math.abs(error);
+                squared += error * error;
+                signed += error;
+
+                score.count++;
+
+                days.add(format.format(new Date(time)));
+
+            } catch (Exception ignored) {
+            }
+        }
+
+        score.days = days.size();
+
+        if (score.count > 0) {
+
+            score.mae = absolute / score.count;
+
+            score.rmse = Math.sqrt(
+                    squared / score.count);
+
+            score.bias = signed / score.count;
+
+        } else {
+
+            score.mae = Double.NaN;
+            score.rmse = Double.NaN;
+            score.bias = Double.NaN;
+        }
+
+        score.reliable =
+                score.count >= 24 && score.days >= 3;
+
+        return score;
+    }
+
+    public static ArrayList<Score> ranking(Context context) {
+
+        JSONObject forecasts = read(context, "forecasts");
+
+        JSONObject observations =
+                read(context, "observations");
+
+        ArrayList<String> models = activeModels(context);
+
+        ArrayList<Long> times = commonTimes(
+                forecasts, observations, models);
+
+        boolean openWeatherPending = false;
+
+        if (models.contains("OpenWeather")) {
+
+            Score trial = calculate(
+                    "OpenWeather",
+                    times,
+                    forecasts,
+                    observations);
+
+            if (!trial.reliable) {
+
+                models.remove("OpenWeather");
+
+                openWeatherPending = true;
+
+                times = commonTimes(
+                        forecasts, observations, models);
+            }
+        }
+
+        ArrayList<Score> result = new ArrayList<>();
+
+        for (String name : models) {
+
+            result.add(calculate(
+                    name,
+                    times,
+                    forecasts,
+                    observations));
+        }
+
+        Collections.sort(result, new Comparator<Score>() {
+
+            @Override
+            public int compare(Score a, Score b) {
+
+                if (a.reliable != b.reliable) {
+                    return a.reliable ? -1 : 1;
+                }
+
+                return Double.compare(a.mae, b.mae);
+            }
+        });
+
+        if (openWeatherPending) {
+
+            ArrayList<String> all = activeModels(context);
+
+            ArrayList<Long> trialTimes = commonTimes(
+                    forecasts, observations, all);
+
+            Score pending = calculate(
+                    "OpenWeather",
+                    trialTimes,
+                    forecasts,
+                    observations);
+
+            pending.reliable = false;
+
+            result.add(pending);
+        }
+
+        return result;
+    }
+
+    public static String bestModel(Context context) {
+
+        ArrayList<Score> scores = ranking(context);
+
+        for (Score score : scores) {
+
+            if (score.reliable
+                    && !Double.isNaN(score.mae)) {
+                return score.name;
+            }
+        }
+
+        return "auto";
+    }
+
+    public static void setSelectedModel(
+            Context context, String name) {
+
+        if (!"auto".equals(name) && !known(name)) {
+            name = "auto";
+        }
+
+        prefs(context).edit()
+                .putString("selected_model", name)
+                .apply();
+    }
+
+    public static String selectedModel(Context context) {
+
+        String name = prefs(context).getString(
+                "selected_model", "auto");
+
+        if ("OpenWeather".equals(name)
+                && !OpenWeather.isEnabled(context)) {
+            return bestModel(context);
+        }
+
+        if ("auto".equals(name) || !known(name)) {
+            return bestModel(context);
+        }
+
+        return name;
+    }
+
+    public static double correction(
+            Context context, String name) {
+
+        for (Score score : ranking(context)) {
+
+            if (name.equals(score.name)
+                    && score.reliable
+                    && !Double.isNaN(score.bias)) {
+
+                return Math.max(
+                        -5.0,
+                        Math.min(5.0, -score.bias));
+            }
+        }
+
+        return 0;
+    }
+
+    public static double correctedTemperature(
+            Context context,
+            String name,
+            double temperature) {
+
+        if (!valid(temperature)) {
+            return temperature;
+        }
+
+        return temperature + correction(context, name);
+    }
+
+    public static JSONArray chartData(Context context) {
+
+        JSONObject forecasts = read(context, "forecasts");
+
+        JSONObject observations =
+                read(context, "observations");
+
+        JSONArray result = new JSONArray();
+
+        ArrayList<Long> times = new ArrayList<>();
+
+        long now = System.currentTimeMillis();
+
+        Iterator<String> iterator = observations.keys();
+
+        while (iterator.hasNext()) {
+
+            try {
+                long time = Long.parseLong(iterator.next());
+
+                if (time >= now - WINDOW && time <= now) {
+                    times.add(time);
+                }
+
+            } catch (Exception ignored) {
+            }
+        }
+
+        Collections.sort(times);
+
+        for (long time : times) {
+
+            String key = String.valueOf(time);
+
+            try {
+                JSONObject actual =
+                        observations.getJSONObject(key);
 
                 JSONObject row = new JSONObject();
 
                 row.put("time", time);
 
-                row.put("actual",
-                    observation.getDouble(
-                        "temperature"));
+                double temperature = actual.optDouble(
+                        "temperature", Double.NaN);
 
-                JSONObject record =
-                    forecasts.optJSONObject(key);
+                if (!valid(temperature)) {
+                    continue;
+                }
 
-                if (record != null) {
+                row.put("actual", temperature);
+
+                JSONObject predicted =
+                        forecasts.optJSONObject(key);
+
+                if (predicted != null) {
 
                     for (String name : NAMES) {
 
-                        JSONObject model =
-                            record.optJSONObject(name);
+                        JSONObject record =
+                                predicted.optJSONObject(name);
 
-                        if (model != null) {
+                        if (record == null) {
+                            continue;
+                        }
 
-                            row.put(name,
-                                model.getDouble(
-                                    "temperature"));
+                        double value = record.optDouble(
+                                "temperature", Double.NaN);
+
+                        if (valid(value)) {
+                            row.put(name, value);
                         }
                     }
                 }
 
                 result.put(row);
 
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
 
         return result;
