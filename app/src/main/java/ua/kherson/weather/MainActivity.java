@@ -26,7 +26,7 @@ public class MainActivity extends Activity {
     static final int GREEN = 0xff75e0a5;
     static final int ORANGE = 0xffffb454;
 
-    static final long INTERVAL = 10800000L;
+    static final long INTERVAL = 1800000L;
 
     static final String BASE =
         "https://api.open-meteo.com/v1/forecast"
@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
                 - prefs.getLong("updated", 0)
                 >= INTERVAL) {
 
-                WeatherWorker.refreshNow(
+                WeatherWorker.refreshCurrent(
                     MainActivity.this);
             }
             handler.postDelayed(this, 60000);
@@ -151,12 +151,7 @@ public class MainActivity extends Activity {
 
         showCache();
 
-        if (System.currentTimeMillis()
-            - prefs.getLong("updated", 0)
-            >= INTERVAL) {
-
-            WeatherWorker.refreshNow(this);
-        }
+        WeatherWorker.refreshCurrent(this);
 
         handler.removeCallbacks(timer);
         handler.postDelayed(timer, 60000);
@@ -474,7 +469,7 @@ public class MainActivity extends Activity {
     }
 
     static synchronized void save(
-        Context context, JSONObject data) {
+        Context context, JSONObject data, boolean manual) {
 
         SharedPreferences p = cache(context);
 
@@ -595,6 +590,18 @@ public class MainActivity extends Activity {
                 addCorrection(data, correction);
             }
 
+            long hourlyUpdated = p.getLong("hourly_updated", 0);
+            long dailyUpdated = p.getLong("daily_updated", 0);
+            boolean sameSource = source.equals(p.getString("display_source", ""));
+            JSONObject previous = new JSONObject(p.getString("data", "{}"));
+            if (!manual && sameSource && now - hourlyUpdated < 3600000L
+                    && previous.optJSONObject("hourly") != null) {
+                data.put("hourly", previous.getJSONObject("hourly"));
+            } else { hourlyUpdated = now; }
+            if (!manual && sameSource && now - dailyUpdated < 10800000L
+                    && previous.optJSONObject("daily") != null) {
+                data.put("daily", previous.getJSONObject("daily"));
+            } else { dailyUpdated = now; }
             saveHistory(context, data, source, now);
 
             p.edit()
@@ -602,6 +609,8 @@ public class MainActivity extends Activity {
                 .putString("display_source", source)
                 .putFloat("applied_correction",
                     (float) correction)
+                .putLong("hourly_updated", hourlyUpdated)
+                .putLong("daily_updated", dailyUpdated)
                 .putLong("updated", now)
                 .apply();
 
@@ -1285,7 +1294,7 @@ public class MainActivity extends Activity {
             section("⚙ Настройки", 7));
 
         text(content,
-            "KhersonWeather · Версия 2.2",
+            "KhersonWeather · Версия 2.3",
             12, MUTED, false);
     }
 
