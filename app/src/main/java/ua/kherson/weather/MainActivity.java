@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
             13, MUTED, false);
 
         button(root, "↻ Обновить прогноз", () -> {
-            status.setText("Обновление...");
+            status.setText(UiLanguage.tr(MainActivity.this, "Обновление..."));
             WeatherWorker.refreshNow(this);
         });
 
@@ -900,7 +900,7 @@ public class MainActivity extends Activity {
 
         TextView t = new TextView(this);
 
-        t.setText(value);
+        t.setText(UiLanguage.tr(this, value));
         t.setTextSize(size);
         t.setTextColor(color);
         t.setPadding(0, dp(3), 0, dp(3));
@@ -920,7 +920,7 @@ public class MainActivity extends Activity {
 
         Button b = new Button(this);
 
-        b.setText(title);
+        b.setText(UiLanguage.tr(this, title));
         b.setAllCaps(false);
         b.setTextColor(WHITE);
         b.setBackground(shape(0xff30485e, 10));
@@ -992,7 +992,7 @@ public class MainActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
 
             head.setText(
-                (expanded[i] ? "▼ " : "▶ ") + title);
+                UiLanguage.tr(this, (expanded[i] ? "▼ " : "▶ ") + title));
         });
 
         return body;
@@ -1031,18 +1031,18 @@ public class MainActivity extends Activity {
                 System.currentTimeMillis() - updated
                     > 6 * 3600000L;
 
-            status.setText(
+            status.setText(UiLanguage.tr(MainActivity.this, 
                 (stale ? "Устаревшие данные: "
                     : "Обновлено: ")
-                + date(updated, "dd.MM.yyyy HH:mm"));
+                + date(updated, "dd.MM.yyyy HH:mm")));
 
             status.setTextColor(
                 stale ? ORANGE : MUTED);
 
         } catch (Exception e) {
 
-            status.setText(
-                "Ошибка обработки прогноза");
+            status.setText(UiLanguage.tr(MainActivity.this, 
+                "Ошибка обработки прогноза"));
         }
     }
 
@@ -1296,7 +1296,7 @@ public class MainActivity extends Activity {
             section("⚙ Настройки", 7));
 
         text(content,
-            "KhersonWeather · Версия 2.4 SMART",
+            "KhersonWeather · Версия 2.5 SMART PRO",
             12, MUTED, false);
     }
 
@@ -1366,6 +1366,17 @@ public class MainActivity extends Activity {
         if (n > 1 && Math.abs(last-first) >= 5) text(box, last < first ? "⚠ Ожидается похолодание" : "⚠ Ожидается потепление", 15, ORANGE, true);
         if (valid(gust)) text(box, "Макс. порывы: " + num(gust) + " м/с", 14, gust >= 15 ? ORANGE : WHITE, false);
         if (valid(rain)) text(box, "Макс. вероятность осадков: " + integer(rain) + "%", 14, rain >= 70 ? ORANGE : WHITE, false);
+        double p0=val(h,"surface_pressure",start), p1=val(h,"surface_pressure",start+23);
+        if(valid(p0)&&valid(p1)) text(box,"Динамика давления за 24 ч: "+num(p1-p0)+" гПа",14,WHITE,false);
+        boolean ice=false;
+        if(times!=null) for(int i=start;i<Math.min(start+count,times.length());i++) {
+            double t=val(h,"temperature_2m",i), r=val(h,"precipitation_probability",i);
+            if(valid(t)&&valid(r)&&t>=-5&&t<=2&&r>=40) ice=true;
+        }
+        if(ice) { text(box,"⚠ Возможен гололёд",15,ORANGE,true); text(box,"Риск гололёда по температуре и осадкам, не по состоянию дороги.",12,MUTED,false); }
+        button(box,"Открыть радар осадков",()->{
+            try { startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://www.windy.com/-Weather-radar-radar?radar,46.6354,32.6169,9"))); } catch(Exception e) { android.widget.Toast.makeText(this,UiLanguage.tr(this,"Не удалось открыть карту"),1).show(); }
+        });
         divider(box);
         double min = Double.POSITIVE_INFINITY, max = Double.NEGATIVE_INFINITY;
         int available = 0;
@@ -1660,14 +1671,14 @@ public class MainActivity extends Activity {
 
         EditText first = new EditText(this);
         first.setSingleLine(true);
-        first.setHint("Термометр №1, °C");
+        first.setHint(UiLanguage.tr(MainActivity.this, "Термометр №1, °C"));
         first.setInputType(type);
 
         layout.addView(first);
 
         EditText second = new EditText(this);
         second.setSingleLine(true);
-        second.setHint("Термометр №2 (необязательно)");
+        second.setHint(UiLanguage.tr(MainActivity.this, "Термометр №2 (необязательно)"));
         second.setInputType(type);
 
         layout.addView(second);
@@ -1707,8 +1718,8 @@ public class MainActivity extends Activity {
 
                         if (z.isEmpty()) {
 
-                            preview.setText(
-                                "Температура: " + precise(a));
+                            preview.setText(UiLanguage.tr(MainActivity.this, 
+                                "Температура: " + precise(a)));
 
                             preview.setTextColor(
                                 0xff16834a);
@@ -1727,7 +1738,7 @@ public class MainActivity extends Activity {
                                 WeatherObservations
                                     .hasSensorWarning(a, b);
 
-                            preview.setText(
+                            preview.setText(UiLanguage.tr(MainActivity.this, 
 
                                 "Среднее: " +
                                 precise((a + b) / 2)
@@ -1737,7 +1748,7 @@ public class MainActivity extends Activity {
 
                                 + (warning
                                     ? "\nПроверьте термометры"
-                                    : ""));
+                                    : "")));
 
                             preview.setTextColor(
                                 warning
@@ -1747,8 +1758,8 @@ public class MainActivity extends Activity {
 
                     } catch (Exception e) {
 
-                        preview.setText(
-                            "Введите температуру");
+                        preview.setText(UiLanguage.tr(MainActivity.this, 
+                            "Введите температуру"));
                     }
                 }
 
@@ -1761,10 +1772,10 @@ public class MainActivity extends Activity {
 
         AlertDialog dialog =
             new AlertDialog.Builder(this)
-                .setTitle("Фактическая температура")
+                .setTitle(UiLanguage.tr(MainActivity.this, "Фактическая температура"))
                 .setView(layout)
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Сохранить", null)
+                .setNegativeButton(UiLanguage.tr(MainActivity.this, "Отмена"), null)
+                .setPositiveButton(UiLanguage.tr(MainActivity.this, "Сохранить"), null)
                 .create();
 
         dialog.setOnShowListener(v -> {
@@ -1822,20 +1833,20 @@ public class MainActivity extends Activity {
 
                             new AlertDialog.Builder(this)
 
-                                .setTitle(
-                                    "Проверьте термометры")
+                                .setTitle(UiLanguage.tr(MainActivity.this, 
+                                    "Проверьте термометры"))
 
-                                .setMessage(
+                                .setMessage(UiLanguage.tr(MainActivity.this, 
                                     "Разница: " +
                                     num(Math.abs(t1 - t2))
                                     + "°C.\n"
-                                    + "Сохранить среднее значение?")
+                                    + "Сохранить среднее значение?"))
 
-                                .setNegativeButton(
-                                    "Отмена", null)
+                                .setNegativeButton(UiLanguage.tr(MainActivity.this, 
+                                    "Отмена"), null)
 
-                                .setPositiveButton(
-                                    "Сохранить",
+                                .setPositiveButton(UiLanguage.tr(MainActivity.this, 
+                                    "Сохранить"),
                                     (d, w) -> save.run())
 
                                 .show();
@@ -1916,7 +1927,7 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
 
-            .setTitle("Источник прогноза")
+            .setTitle(UiLanguage.tr(MainActivity.this, "Источник прогноза"))
 
             .setSingleChoiceItems(
                 labels.toArray(new String[0]),
@@ -1929,13 +1940,13 @@ public class MainActivity extends Activity {
 
                     showCache();
 
-                    status.setText(
-                        "Загрузка выбранного источника...");
+                    status.setText(UiLanguage.tr(MainActivity.this, 
+                        "Загрузка выбранного источника..."));
 
                     WeatherWorker.refreshNow(this);
                 })
 
-            .setNegativeButton("Отмена", null)
+            .setNegativeButton(UiLanguage.tr(MainActivity.this, "Отмена"), null)
 
             .show();
     }
@@ -1951,7 +1962,7 @@ public class MainActivity extends Activity {
 
         CheckBox enabled = new CheckBox(this);
 
-        enabled.setText("Использовать OpenWeather");
+        enabled.setText(UiLanguage.tr(MainActivity.this, "Использовать OpenWeather"));
 
         enabled.setChecked(
             OpenWeather.isEnabled(this));
@@ -1961,7 +1972,7 @@ public class MainActivity extends Activity {
         EditText key = new EditText(this);
 
         key.setSingleLine(true);
-        key.setHint("API-ключ OpenWeather");
+        key.setHint(UiLanguage.tr(MainActivity.this, "API-ключ OpenWeather"));
 
         key.setInputType(
             InputType.TYPE_CLASS_TEXT
@@ -1973,7 +1984,7 @@ public class MainActivity extends Activity {
 
         TextView result = new TextView(this);
 
-        result.setText(OpenWeather.getStatus(this));
+        result.setText(UiLanguage.tr(MainActivity.this, OpenWeather.getStatus(this)));
 
         result.setPadding(
             0, dp(8), 0, dp(8));
@@ -1982,7 +1993,7 @@ public class MainActivity extends Activity {
 
         Button check = new Button(this);
 
-        check.setText("Проверить API");
+        check.setText(UiLanguage.tr(MainActivity.this, "Проверить API"));
         check.setAllCaps(false);
 
         layout.addView(check);
@@ -1990,11 +2001,11 @@ public class MainActivity extends Activity {
         AlertDialog dialog =
             new AlertDialog.Builder(this)
 
-                .setTitle("OpenWeather API")
+                .setTitle(UiLanguage.tr(MainActivity.this, "OpenWeather API"))
 
                 .setView(layout)
 
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton(UiLanguage.tr(MainActivity.this, "Отмена"), null)
 
                 .setNeutralButton(
                     "Удалить ключ", (d, w) -> {
@@ -2006,8 +2017,8 @@ public class MainActivity extends Activity {
                         showCache();
                     })
 
-                .setPositiveButton(
-                    "Сохранить", (d, w) -> {
+                .setPositiveButton(UiLanguage.tr(MainActivity.this, 
+                    "Сохранить"), (d, w) -> {
 
                         String old =
                             OpenWeather.getKey(this);
@@ -2038,11 +2049,11 @@ public class MainActivity extends Activity {
 
             if (value.isEmpty()) {
 
-                result.setText("Введите API-ключ");
+                result.setText(UiLanguage.tr(MainActivity.this, "Введите API-ключ"));
                 return;
             }
 
-            result.setText("Проверка...");
+            result.setText(UiLanguage.tr(MainActivity.this, "Проверка..."));
 
             check.setEnabled(false);
             key.setEnabled(false);
@@ -2087,7 +2098,7 @@ public class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed())
                         return;
 
-                    result.setText(finalMessage);
+                    result.setText(UiLanguage.tr(MainActivity.this, finalMessage));
 
                     check.setEnabled(true);
                     key.setEnabled(true);
@@ -2123,6 +2134,24 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != 251 || result != RESULT_OK || data == null || data.getData() == null) return;
+        try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+            JSONArray rows = new JSONArray(prefs.getString("history", "[]"));
+            StringBuilder csv = new StringBuilder("time_epoch_ms,temperature_c,raw_temperature_c,pressure_hpa,wind_ms\n");
+            for (int i=0; i<rows.length(); i++) {
+                JSONObject row=rows.getJSONObject(i);
+                csv.append(row.optLong("time"));
+                for(String key:new String[]{"temperature","raw_temperature","pressure","wind"}) {
+                    double v=row.optDouble(key); csv.append(','); if(valid(v)) csv.append(v);
+                }
+                csv.append('\n');
+            }
+            out.write(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            android.widget.Toast.makeText(this, UiLanguage.tr(this,"Файл сохранён"),0).show();
+        } catch(Exception e) { android.widget.Toast.makeText(this,UiLanguage.tr(this,"Ошибка экспорта"),1).show(); }
+    }
     void renderHistory(LinearLayout box) {
 
         try {
@@ -2249,6 +2278,25 @@ public class MainActivity extends Activity {
     }
 
     void renderSettings(LinearLayout box) {
+        button(box, "Язык интерфейса · " + UiLanguage.get(this).toUpperCase(Locale.ROOT), () -> {
+            String[] codes = {"ru", "uk", "en"};
+            new android.app.AlertDialog.Builder(this)
+                .setTitle(UiLanguage.tr(this, "Язык интерфейса"))
+                .setItems(new String[]{"Русский", "Українська", "English"}, (d, i) -> {
+                    UiLanguage.set(this, codes[i]);
+                    WeatherWidget.updateAll(this);
+                    recreate();
+                }).show();
+        });
+        button(box, "Экспорт истории в CSV", () -> {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/csv");
+            intent.putExtra(Intent.EXTRA_TITLE, "KhersonWeather-history.csv");
+            startActivityForResult(intent, 251);
+        });
+        divider(box);
+
 
         text(box, "Город: Херсон",
             17, BLUE, true);
@@ -2285,8 +2333,8 @@ public class MainActivity extends Activity {
 
         CheckBox correction = new CheckBox(this);
 
-        correction.setText(
-            "Автоматическая поправка температуры");
+        correction.setText(UiLanguage.tr(MainActivity.this, 
+            "Автоматическая поправка температуры"));
 
         correction.setTextColor(WHITE);
 
@@ -2337,9 +2385,9 @@ public class MainActivity extends Activity {
                 public void onProgressChanged(
                     SeekBar s, int value, boolean user) {
 
-                    label.setText(
+                    label.setText(UiLanguage.tr(MainActivity.this, 
                         "Непрозрачность виджета: "
-                        + value + "%");
+                        + value + "%"));
                 }
 
                 public void onStartTrackingTouch(

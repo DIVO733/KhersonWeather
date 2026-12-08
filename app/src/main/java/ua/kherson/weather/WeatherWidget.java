@@ -80,7 +80,7 @@ public class WeatherWidget extends AppWidgetProvider {
 
                 views.setTextViewText(
                     R.id.widget_updated,
-                    "Обновление...");
+                    UiLanguage.tr(context, "Обновление..."));
 
                 manager.partiallyUpdateAppWidget(
                     id, views);
@@ -177,21 +177,21 @@ public class WeatherWidget extends AppWidgetProvider {
         if (raw.isEmpty()) {
 
             views.setTextViewText(
-                R.id.widget_temp, "Херсон —°");
+                R.id.widget_temp, UiLanguage.tr(context, "Херсон —°"));
 
             views.setTextViewText(
                 R.id.widget_feels,
-                "Ожидание прогноза");
+                UiLanguage.tr(context, "Ожидание прогноза"));
 
             views.setTextViewText(
-                R.id.widget_wind, "Ветер —");
+                R.id.widget_wind, UiLanguage.tr(context, "Ветер —"));
 
             views.setTextViewText(
-                R.id.widget_pressure, "Давление —");
+                R.id.widget_pressure, UiLanguage.tr(context, "Давление —"));
 
             views.setTextViewText(
                 R.id.widget_updated,
-                "Нажмите ↻");
+                UiLanguage.tr(context, "Нажмите ↻"));
 
             manager.updateAppWidget(
                 widgetId, views);
@@ -248,8 +248,8 @@ public class WeatherWidget extends AppWidgetProvider {
             views.setTextViewText(
                 R.id.widget_temp,
 
-                weatherIcon + " "
-                + MainActivity.temp(temperature));
+                UiLanguage.tr(context, weatherIcon + " "
+                + MainActivity.temp(temperature)));
 
             views.setTextColor(
                 R.id.widget_temp,
@@ -264,8 +264,8 @@ public class WeatherWidget extends AppWidgetProvider {
                 views.setTextViewText(
                     R.id.widget_feels,
 
-                    "Факт: "
-                    + MainActivity.precise(actual));
+                    UiLanguage.tr(context, "Факт: "
+                    + MainActivity.precise(actual)));
 
                 views.setTextColor(
                     R.id.widget_feels,
@@ -276,8 +276,8 @@ public class WeatherWidget extends AppWidgetProvider {
                 views.setTextViewText(
                     R.id.widget_feels,
 
-                    "Ощущается: "
-                    + MainActivity.temp(feels));
+                    UiLanguage.tr(context, "Ощущается: "
+                    + MainActivity.temp(feels)));
 
                 views.setTextColor(
                     R.id.widget_feels,
@@ -287,11 +287,11 @@ public class WeatherWidget extends AppWidgetProvider {
             views.setTextViewText(
                 R.id.widget_wind,
 
-                "Ветер: "
+                UiLanguage.tr(context, "Ветер: "
                 + MainActivity.dir(direction)
                 + " "
                 + MainActivity.num(wind)
-                + " м/с");
+                + " м/с"));
 
             String pressureText;
 
@@ -323,7 +323,7 @@ public class WeatherWidget extends AppWidgetProvider {
 
             views.setTextViewText(
                 R.id.widget_pressure,
-                pressureText);
+                UiLanguage.tr(context, pressureText));
 
             long updated =
                 prefs.getLong("updated", 0);
@@ -362,7 +362,7 @@ public class WeatherWidget extends AppWidgetProvider {
 
             views.setTextViewText(
                 R.id.widget_updated,
-                updateText);
+                UiLanguage.tr(context, updateText));
 
             views.setTextColor(
                 R.id.widget_updated,
@@ -374,21 +374,21 @@ public class WeatherWidget extends AppWidgetProvider {
         } catch (Exception e) {
 
             views.setTextViewText(
-                R.id.widget_temp, "—°");
+                R.id.widget_temp, UiLanguage.tr(context, "—°"));
 
             views.setTextViewText(
                 R.id.widget_feels,
-                "Нет данных");
+                UiLanguage.tr(context, "Нет данных"));
 
             views.setTextViewText(
-                R.id.widget_wind, "Ветер —");
+                R.id.widget_wind, UiLanguage.tr(context, "Ветер —"));
 
             views.setTextViewText(
-                R.id.widget_pressure, "Давление —");
+                R.id.widget_pressure, UiLanguage.tr(context, "Давление —"));
 
             views.setTextViewText(
                 R.id.widget_updated,
-                "Ошибка обновления");
+                UiLanguage.tr(context, "Ошибка обновления"));
         }
 
         manager.updateAppWidget(
